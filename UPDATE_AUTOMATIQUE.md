@@ -39,6 +39,18 @@ TechProcess/
 
 Les collaborateurs ont des droits **lecture et exécution** sur ce dossier. Seuls les comptes autorisés à publier ont le droit d'écriture. Les outils de publication peuvent rester dans un dossier d'administration distinct.
 
+Le programme de publication fait heriter au paquet les droits du dossier `updates`,
+y compris apres son renommage atomique. Si un paquet publie avec la version 0.2.6
+est lisible par son proprietaire mais pas par les collaborateurs, retablir les
+droits herites pour ce seul fichier avec `icacls "CHEMIN_DU_PAQUET.zip" /reset`,
+sous le compte de publication. Verifier que les droits du dossier parent accordent
+la lecture aux collaborateurs et reservent l'ecriture aux responsables de publication.
+Le lanceur ne remplace pas automatiquement l'outil d'administration de publication :
+pour cette correction, remplacer une fois `TechProcessPublication.exe` par la version
+corrigee, au meme emplacement que celui utilise par la tache planifiee.
+La release fournit aussi `TechProcessPublication.exe` separement pour effectuer
+ce remplacement sans recuperer l'ensemble du paquet d'installation.
+
 Le lanceur décompresse les programmes sous `%LOCALAPPDATA%\TechProcess\versions`. Cette copie est réalisée automatiquement et évite de remplacer un exécutable partagé encore ouvert par un autre utilisateur. Les utilisateurs continuent simplement à cliquer sur Toolhub.
 
 La base de démonstration demeure sous `%LOCALAPPDATA%\TechProcess\demonstration`. La base et les documents du service central restent à leur emplacement serveur. Le lanceur ne les déplace pas et ne les remplace pas.

@@ -1,0 +1,260 @@
+from datetime import date,timedelta
+from PySide6.QtCore import Qt,QRectF,QPointF,Signal,QDate
+from PySide6.QtGui import QColor,QPainter,QPainterPath,QPen,QFont
+from PySide6.QtWidgets import (QWidget,QLabel,QPushButton,QFrame,QTableWidget,QTableWidgetItem,QHeaderView,
+    QAbstractItemView,QDialog,QVBoxLayout,QFormLayout,QDialogButtonBox,QLineEdit,QTextEdit,QComboBox,QCheckBox,QSpinBox,QDateEdit)
+from core import Error
+
+STYLE='''
+* {font-family:'Segoe UI','DejaVu Sans';font-size:13px;}
+QMainWindow,QDialog {background:#f4f7fa;color:#203a4d;}
+QWidget {color:#203a4d;}
+QLabel {background:transparent;}
+QLabel#title {font-size:27px;font-weight:700;color:#153b52;}
+QLabel#subtitle {color:#718293;}
+QLabel#eyebrow {font-size:10px;font-weight:700;color:#006a7b;}
+QLabel#cardTitle {font-size:18px;font-weight:700;color:#183d52;}
+QLabel#value {font-size:29px;font-weight:700;color:#004d79;}
+QLabel#error {color:#b73d4b;}
+QLabel#note {background:#fff3e4;color:#995e1e;padding:10px;border-radius:6px;}
+QLabel#chip {background:#e8f3f4;color:#006a7b;padding:4px 8px;border-radius:5px;font-size:10px;font-weight:700;}
+QFrame#side {background:#12384f;border:none;}
+QFrame#side QLabel {color:#d8e7ee;}
+QFrame#card,QFrame#metric,QFrame#panel {background:white;border:1px solid #e0e8ee;border-radius:11px;}
+QFrame#card:hover {border-color:#9bbfcb;}
+QFrame#top {background:white;border-bottom:1px solid #e2eaf0;}
+QPushButton {background:white;border:1px solid #dbe5eb;border-radius:7px;padding:9px 14px;color:#24485f;font-weight:600;}
+QPushButton:hover {background:#edf5f7;border-color:#a9c7d0;}
+QPushButton:disabled {color:#9cabb5;background:#edf1f4;border-color:#e3e9ed;}
+QPushButton#primary {background:#006a7b;color:white;border-color:#006a7b;}
+QPushButton#primary:hover {background:#005568;}
+QPushButton#nav {background:transparent;color:#c1d4de;border:none;padding:12px 14px;text-align:left;font-weight:500;}
+QPushButton#nav:checked {background:#24536b;color:white;border-left:3px solid #c76d13;}
+QPushButton#nav:hover {background:#1d4b63;color:white;}
+QPushButton#cardOpen {background:#eef7f8;color:#006a7b;border:none;text-align:left;}
+QLineEdit,QTextEdit,QComboBox,QSpinBox,QDateEdit {background:white;border:1px solid #d6e2e9;border-radius:6px;padding:7px;selection-background-color:#006a7b;}
+QLineEdit:focus,QTextEdit:focus,QComboBox:focus {border-color:#006a7b;}
+QLineEdit:disabled,QTextEdit:disabled,QComboBox:disabled,QSpinBox:disabled,QDateEdit:disabled {background:#edf2f5;color:#718293;}
+QComboBox QAbstractItemView {background:white;selection-background-color:#e3f1f3;selection-color:#006a7b;}
+QTabWidget::pane {background:white;border:1px solid #e0e8ee;border-radius:8px;}
+QTabBar::tab {padding:12px 18px;color:#6b8190;border-bottom:3px solid transparent;}
+QTabBar::tab:selected {color:#006a7b;border-bottom:3px solid #006a7b;font-weight:700;}
+QTableWidget {background:white;border:none;gridline-color:#edf1f4;selection-background-color:#e4f2f4;selection-color:#124858;alternate-background-color:#f8fafb;}
+QHeaderView::section {background:#f3f7f9;color:#627a8d;border:none;border-bottom:1px solid #e1e9ef;padding:12px 8px;font-weight:600;}
+QListWidget {background:white;border:1px solid #e0e8ee;border-radius:6px;padding:5px;outline:none;}
+QListWidget::item {padding:10px 6px;border-bottom:1px solid #edf1f4;}
+QListWidget::item:selected {background:#e5f2f4;color:#005568;border-radius:4px;}
+QScrollArea {border:none;background:transparent;}
+QScrollBar:vertical {background:#f0f4f7;width:9px;margin:0;}
+QScrollBar::handle:vertical {background:#c4d3dd;min-height:25px;border-radius:4px;}
+QScrollBar:horizontal {background:#f0f4f7;height:10px;margin:0;}
+QScrollBar::handle:horizontal {background:#c4d3dd;min-width:25px;border-radius:4px;}
+QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;}
+QSplitter::handle {background:#f0f4f7;width:5px;}
+QStatusBar {background:#edf3f6;color:#667f90;font-size:11px;}
+QToolTip {background:#163d51;color:white;border:none;padding:8px;}
+'''
+
+
+def label(text,name=None,wrap=False):
+    w=QLabel(str(text));w.setTextFormat(Qt.PlainText);w.setWordWrap(wrap)
+    if name:w.setObjectName(name)
+    return w
+
+
+def button(text,callback=None,primary=False):
+    w=QPushButton(text);w.setCursor(Qt.PointingHandCursor)
+    if primary:w.setObjectName('primary')
+    if callback:w.clicked.connect(callback)
+    return w
+
+
+class Card(QFrame):
+    activated=Signal()
+    def mousePressEvent(self,e):
+        if e.button()==Qt.LeftButton:self.activated.emit()
+        super().mousePressEvent(e)
+
+
+def panel(name='panel'):
+    w=Card() if name=='card' else QFrame();w.setObjectName(name)
+    return w
+
+
+def table(headers,rows):
+    w=QTableWidget(len(rows),len(headers));w.setHorizontalHeaderLabels(headers)
+    w.setShowGrid(False);w.setAlternatingRowColors(True);w.verticalHeader().hide()
+    w.setSelectionBehavior(QAbstractItemView.SelectRows);w.setSelectionMode(QAbstractItemView.SingleSelection)
+    w.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    w.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+    for i,row in enumerate(rows):
+        for j,v in enumerate(row):
+            item=QTableWidgetItem(str(v));item.setToolTip(str(v));w.setItem(i,j,item)
+        w.setRowHeight(i,50)
+    return w
+
+
+class Form(QDialog):
+    def __init__(self,title,subtitle='',parent=None):
+        super().__init__(parent);self.setWindowTitle(title+' — Tech Process');self.setMinimumWidth(530)
+        self.layout=QVBoxLayout(self);self.layout.setSpacing(14)
+        self.layout.addWidget(label(title,'title'))
+        if subtitle:self.layout.addWidget(label(subtitle,'subtitle',True))
+        self.form=QFormLayout();self.form.setVerticalSpacing(10);self.layout.addLayout(self.form)
+        self.error=label('','error',True);self.layout.addWidget(self.error)
+        self.buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
+        self.buttons.button(QDialogButtonBox.Save).setText('Enregistrer');self.buttons.button(QDialogButtonBox.Save).setObjectName('primary')
+        self.buttons.button(QDialogButtonBox.Cancel).setText('Annuler')
+        self.buttons.accepted.connect(lambda:self.save());self.buttons.rejected.connect(self.reject);self.layout.addWidget(self.buttons)
+
+    def save(self):
+        pass
+
+
+class Login(Form):
+    def __init__(self,api,demo,parent=None):
+        super().__init__('Accéder à mon espace','Connectez-vous avec votre compte personnel. Les droits sont vérifiés pour chaque espace.',parent)
+        self.api=api
+        self.username=QLineEdit();self.username.setPlaceholderText('Votre identifiant')
+        self.password=QLineEdit();self.password.setEchoMode(QLineEdit.Password)
+        self.form.addRow('Identifiant',self.username);self.form.addRow('Mot de passe',self.password)
+        show=QCheckBox('Afficher le mot de passe')
+        show.toggled.connect(lambda yes:self.password.setEchoMode(QLineEdit.Normal if yes else QLineEdit.Password))
+        self.form.addRow(show)
+        self.form.addRow(label('La session reste active jusqu’à la fermeture complète de l’application ou à la déconnexion.','subtitle',True))
+        if demo:
+            self.form.addRow(label('DÉMONSTRATION\nIdentifiants : admin, alice, bruno ou claire\nMot de passe commun : Demo-2026!','note',True))
+        self.buttons.button(QDialogButtonBox.Save).setText('Se connecter')
+        self.password.returnPressed.connect(self.save)
+
+    def save(self):
+        try:
+            self.api.login(self.username.text(),self.password.text());self.password.clear();self.accept()
+        except Error as e:self.error.setText(str(e))
+
+
+class TaskForm(Form):
+    def __init__(self,api,detail,task=None,parent=None):
+        super().__init__('Modifier la tâche' if task else 'Nouvelle tâche','Dépendance fin → début. Les dates suivantes ne sont pas recalculées automatiquement.',parent)
+        self.api,self.detail,self.task=api,detail,task
+        self.title=QLineEdit(task['title'] if task else '')
+        self.desc=QTextEdit();self.desc.setMaximumHeight(85);self.desc.setPlainText(task['description'] if task else '')
+        self.assignee=QComboBox()
+        for u in detail['members']:self.assignee.addItem(u['name'],u['id'])
+        if task:self.assignee.setCurrentIndex(self.assignee.findData(task['assignee']))
+        self.start,self.end=QDateEdit(),QDateEdit()
+        for w,key in [(self.start,'start'),(self.end,'end')]:
+            w.setDateRange(QDate(2000,1,1),QDate(2100,12,31));w.setCalendarPopup(True);w.setDisplayFormat('dd/MM/yyyy')
+            w.setDate(QDate.fromString(task[key],'yyyy-MM-dd') if task else QDate.currentDate())
+        self.status=QComboBox();self.status.addItems(['À faire','En cours','Bloquée','Terminée','Annulée'])
+        self.status.setCurrentText(task['status'] if task else 'À faire')
+        self.progress=QSpinBox();self.progress.setRange(0,100);self.progress.setSuffix(' %');self.progress.setValue(task['progress'] if task else 0)
+        self.doc=QCheckBox('Document obligatoire pour terminer la tâche');self.doc.setChecked(bool(task and task['required_doc']))
+        self.pred=QComboBox();self.pred.addItem('Aucune',None)
+        for t in detail['tasks']:
+            if not task or task['id']!=t['id']:self.pred.addItem(t['title'],t['id'])
+        if task and task['predecessor']:self.pred.setCurrentIndex(self.pred.findData(task['predecessor']))
+        self.reminder=QSpinBox();self.reminder.setRange(0,365);self.reminder.setSuffix(' jour(s) avant');self.reminder.setValue(task['reminder_days'] if task else 3)
+        for title,w in [('Intitulé',self.title),('Consignes',self.desc),('Responsable',self.assignee),('Début',self.start),('Fin',self.end),('Statut',self.status),('Avancement',self.progress),('Document',self.doc),('Tâche préalable',self.pred),('Rappel simulé',self.reminder)]:
+            self.form.addRow(title,w)
+        if not detail['manager']:
+            for w in [self.title,self.desc,self.assignee,self.start,self.end,self.doc,self.pred,self.reminder]:w.setEnabled(False)
+        if task and not detail['manager'] and task['assignee']!=api.user['id']:
+            self.status.setEnabled(False);self.progress.setEnabled(False);self.buttons.button(QDialogButtonBox.Save).hide()
+            self.error.setText('Lecture seule : tâche affectée à un autre collaborateur.')
+
+    def save(self):
+        try:
+            data={'status':self.status.currentText(),'progress':self.progress.value()}
+            if self.detail['manager']:
+                data.update(title=self.title.text(),description=self.desc.toPlainText(),assignee=self.assignee.currentData(),
+                    start=self.start.date().toString('yyyy-MM-dd'),end=self.end.date().toString('yyyy-MM-dd'),required_doc=self.doc.isChecked(),
+                    predecessor=self.pred.currentData(),reminder_days=self.reminder.value())
+            if self.task:
+                data['version']=self.task['version'];path=f"/tasks/{self.task['id']}"
+            else:
+                data['pid']=self.detail['process']['id'];path='/tasks'
+            self.saved_id=self.api.request(path,data)['id'];self.accept()
+        except Error as e:self.error.setText(str(e))
+
+
+class Gantt(QWidget):
+    selected=Signal(int)
+    edit=Signal(int)
+    LEFT,HEADER,ROW=280,72,68
+    def __init__(self,tasks):
+        super().__init__();self.tasks=tasks;self.active=None
+        today=date.today();self.start=min([date.fromisoformat(t['start']) for t in tasks]+[today])-timedelta(days=2)
+        self.end=max([date.fromisoformat(t['end']) for t in tasks]+[today+timedelta(days=14)])+timedelta(days=3)
+        self.days=(self.end-self.start).days+1;self.DAY=18 if self.days<100 else 12 if self.days<400 else 5
+        self.setMinimumSize(self.LEFT+self.days*self.DAY+20,self.HEADER+max(4,len(tasks))*self.ROW)
+        self.setMouseTracking(True)
+
+    def x(self,value):
+        return self.LEFT+((date.fromisoformat(value) if isinstance(value,str) else value)-self.start).days*self.DAY
+
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing);p.fillRect(self.rect(),QColor('white'))
+        p.fillRect(0,0,self.width(),self.HEADER,QColor('#f4f7fa'));p.setPen(QColor('#677c8d'));p.setFont(QFont('Segoe UI',9,QFont.DemiBold))
+        p.drawText(QRectF(20,0,self.LEFT-30,self.HEADER),Qt.AlignVCenter,'TÂCHE / RESPONSABLE')
+        months=['JANV.','FÉVR.','MARS','AVR.','MAI','JUIN','JUIL.','AOÛT','SEPT.','OCT.','NOV.','DÉC.']
+        for i in range(self.days):
+            d=self.start+timedelta(days=i);x=self.LEFT+i*self.DAY
+            if d.weekday()>=5:p.fillRect(x,self.HEADER,self.DAY,self.height()-self.HEADER,QColor('#f5f8fa'))
+            p.setPen(QColor('#e9eff3'));p.drawLine(x,38,x,self.height());p.setPen(QColor('#617688'))
+            if self.DAY>=16 or self.DAY>=12 and d.weekday()==0:
+                p.setFont(QFont('Segoe UI',8));p.drawText(QRectF(x,38,self.DAY,28),Qt.AlignCenter,str(d.day))
+            if i==0 or (d.weekday()==0 if self.DAY>=12 else d.day==1):
+                p.setFont(QFont('Segoe UI',8,QFont.DemiBold));p.drawText(QRectF(x+4,8,135,24),Qt.AlignVCenter,f'{d.day:02d} {months[d.month-1]}')
+        positions={}
+        for index,t in enumerate(self.tasks):
+            y=self.HEADER+index*self.ROW
+            if self.active==t['id']:
+                p.fillRect(0,y,self.width(),self.ROW,QColor(0,106,123,14));p.fillRect(0,y,4,self.ROW,QColor('#006a7b'))
+            p.setPen(QColor('#edf1f4'));p.drawLine(0,y+self.ROW,self.width(),y+self.ROW)
+            p.setFont(QFont('Segoe UI',9,QFont.DemiBold));p.setPen(QColor('#263d50'))
+            title=p.fontMetrics().elidedText(t['title'],Qt.ElideRight,self.LEFT-60)
+            p.drawText(QRectF(20,y+11,self.LEFT-60,23),Qt.AlignVCenter,title)
+            p.setFont(QFont('Segoe UI',8));p.setPen(QColor('#718293'))
+            p.drawText(QRectF(20,y+34,self.LEFT-62,22),Qt.AlignVCenter,t['assignee_name'])
+            if t['doc_count'] or t['required_doc']:
+                p.setPen(QPen(QColor('#006a7b' if t['doc_count'] else '#c76d13'),1.4));p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(QRectF(self.LEFT-35,y+17,13,17),2,2)
+                p.drawLine(self.LEFT-32,y+23,self.LEFT-25,y+23);p.drawLine(self.LEFT-32,y+27,self.LEFT-25,y+27)
+                p.drawText(QRectF(self.LEFT-40,y+36,25,18),Qt.AlignCenter,str(t['doc_count']) if t['doc_count'] else '!')
+            positions[t['id']]=(self.x(t['start'])+3,y+22,max(8,self.x(t['end'])-self.x(t['start'])+self.DAY-6))
+        p.setPen(QPen(QColor('#9cabb7'),1.3));p.setBrush(Qt.NoBrush)
+        for t in self.tasks:
+            if t['predecessor'] not in positions:continue
+            ax,ay,aw=positions[t['predecessor']];bx,by,_=positions[t['id']]
+            path=QPainterPath(QPointF(ax+aw,ay+12));path.lineTo(ax+aw+9,ay+12);path.lineTo(ax+aw+9,by+12);path.lineTo(bx-2,by+12);p.drawPath(path)
+            p.drawLine(QPointF(bx-6,by+8),QPointF(bx-2,by+12));p.drawLine(QPointF(bx-6,by+16),QPointF(bx-2,by+12))
+        for t in self.tasks:
+            x,y,w=positions[t['id']]
+            color=QColor('#94a3b8' if t['status']=='Annulée' else '#20948b' if t['status']=='Terminée' else '#c76d13' if t['status']=='Bloquée' else '#ce5860' if t['end']<str(date.today()) else '#006a7b' if t['status']=='En cours' else '#426d95')
+            pale=QColor(color);pale.setAlpha(65);p.setPen(Qt.NoPen);p.setBrush(pale);p.drawRoundedRect(QRectF(x,y,w,26),5,5)
+            p.setBrush(color);p.drawRoundedRect(QRectF(x,y,max(6,w*t['progress']/100),26),5,5)
+            if w>38:
+                p.setPen(QColor('white' if t['progress']>55 else '#244557'));p.setFont(QFont('Segoe UI',8,QFont.DemiBold))
+                p.drawText(QRectF(x+5,y,w-10,26),Qt.AlignCenter,f"{t['progress']} %")
+        today_x=self.x(date.today())+self.DAY/2;p.setPen(QPen(QColor('#c76d13'),1.6,Qt.DashLine))
+        p.drawLine(QPointF(today_x,self.HEADER),QPointF(today_x,self.height()))
+        p.setPen(QColor('#dbe5eb'));p.drawLine(self.LEFT,0,self.LEFT,self.height())
+        if not self.tasks:
+            p.setPen(QColor('#718293'));p.drawText(QRectF(self.LEFT+20,self.HEADER+30,500,60),'Aucune tâche. Le coordinateur peut créer le premier élément du planning.')
+
+    def at(self,point):
+        index=int((point.y()-self.HEADER)//self.ROW)
+        return self.tasks[index] if point.y()>=self.HEADER and 0<=index<len(self.tasks) else None
+
+    def mousePressEvent(self,e):
+        t=self.at(e.position())
+        if t:self.active=t['id'];self.update();self.selected.emit(t['id'])
+
+    def mouseDoubleClickEvent(self,e):
+        t=self.at(e.position())
+        if t:self.edit.emit(t['id'])
+
+    def mouseMoveEvent(self,e):
+        t=self.at(e.position());self.setCursor(Qt.PointingHandCursor if t else Qt.ArrowCursor)
+        if t:self.setToolTip(f"{t['title']}\n{t['start']} → {t['end']}\n{t['status']} · {t['progress']} %\n{t['doc_count']} document(s)\nDouble-cliquez pour la fiche.")

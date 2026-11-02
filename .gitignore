@@ -1,0 +1,39 @@
+# Python et construction
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.spec
+.pytest_cache/
+captures-test/
+
+# Données locales et documents d'entreprise
+*.sqlite
+*.sqlite3
+*.db
+*-wal
+*-shm
+*.log
+*.log.*
+documents/
+backups/
+data/
+
+# Paramètres et secrets locaux
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+certificats/
+certificates/
+
+# Éditeurs et système
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

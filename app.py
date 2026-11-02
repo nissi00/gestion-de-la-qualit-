@@ -1,0 +1,93 @@
+import argparse
+import getpass
+import logging
+import os
+import ssl
+import sys
+import threading
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from core import Store,Error
+from transport import Server,Client
+
+
+def main():
+    p=argparse.ArgumentParser(description='Tech Process — bureau Python / SQLite')
+    p.add_argument('--demo',action='store_true',help='Démonstration locale (mode par défaut)')
+    p.add_argument('--serve',action='store_true',help='Service central sans interface')
+    p.add_argument('--server',help='Adresse HTTPS du service partagé')
+    p.add_argument('--ca-file',help='Certificat de l’autorité interne')
+    p.add_argument('--data-dir',type=Path)
+    p.add_argument('--host',default='127.0.0.1')
+    p.add_argument('--port',type=int,default=8765)
+    p.add_argument('--cert')
+    p.add_argument('--key')
+    p.add_argument('--init-admin',action='store_true')
+    args=p.parse_args()
+    if args.server and (args.serve or args.demo or args.init_admin):
+        p.error('--server est incompatible avec --serve, --demo et --init-admin.')
+    root=Path(os.environ.get('LOCALAPPDATA',Path.home()/'.local'/'share'))/'TechProcess'
+    directory=args.data_dir or root/('serveur' if args.serve else 'demonstration')
+    directory.mkdir(parents=True,exist_ok=True)
+    logging.basicConfig(level=logging.INFO,handlers=[RotatingFileHandler(directory/'tech_process.log',maxBytes=1000000,backupCount=3,encoding='utf-8')])
+    service=None
+    try:
+        if args.serve:
+            if args.host not in ('127.0.0.1','localhost') and not (args.cert and args.key):
+                p.error('Certificat et clé TLS requis pour une écoute sur le réseau interne.')
+            store=Store(directory,demo=args.demo)
+            if args.init_admin:
+                username=input('Identifiant administrateur : ').strip()
+                name=input('Nom affiché : ').strip()
+                password=getpass.getpass('Mot de passe (12 caractères minimum) : ')
+                if password!=getpass.getpass('Confirmation : '):
+                    raise Error('Les mots de passe diffèrent.')
+                store.bootstrap(username,name,password)
+            with store.connect() as c:
+                if not c.execute('SELECT 1 FROM users LIMIT 1').fetchone():
+                    raise Error('Initialisez le premier compte avec --init-admin.')
+            service=Server((args.host,args.port),store)
+            if args.cert and args.key:
+                context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.minimum_version=ssl.TLSVersion.TLSv1_2
+                context.load_cert_chain(args.cert,args.key)
+                service.socket=context.wrap_socket(service.socket,server_side=True)
+            print(f'Tech Process : service actif sur le port {service.server_port}. Rappels en simulation.')
+            try:
+                service.serve_forever(poll_interval=0.25)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                service.server_close()
+            return 0
+        if args.server:
+            client=Client(args.server,args.ca_file)
+        else:
+            service=Server(('127.0.0.1',0),Store(directory,demo=True))
+            threading.Thread(target=service.serve_forever,daemon=True).start()
+            client=Client(f'http://127.0.0.1:{service.server_port}')
+        from PySide6.QtWidgets import QApplication
+        from ui import MainWindow
+        app=QApplication(sys.argv[:1])
+        app.setApplicationName('Tech Process')
+        app.setOrganizationName('Tech Systèmes')
+        window=MainWindow(client,demo=not bool(args.server))
+        screen=app.primaryScreen()
+        if screen:
+            size=screen.availableGeometry()
+            window.resize(min(1536,max(1120,size.width()-40)),min(960,max(700,size.height()-50)))
+        window.show()
+        result=app.exec()
+        if service:
+            service.shutdown()
+            service.server_close()
+        return result
+    except (Error,OSError) as exc:
+        print('Tech Process : '+str(exc),file=sys.stderr)
+        if service:
+            service.server_close()
+        return 1
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

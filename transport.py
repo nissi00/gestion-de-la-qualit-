@@ -1,0 +1,160 @@
+"""API privée interne et client : aucune interface web publique."""
+import json
+import logging
+import re
+import ssl
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, build_opener, HTTPSHandler, ProxyHandler
+from core import Error
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads=True
+    allow_reuse_address=True
+    def __init__(self,address,store):
+        self.store=store
+        self.stopping=threading.Event()
+        super().__init__(address,Handler)
+        self.worker=threading.Thread(target=self.schedule,daemon=True)
+        self.worker.start()
+
+    def schedule(self):
+        while not self.stopping.is_set():
+            try:
+                self.store.reminders()
+            except Exception:
+                logging.exception('Simulation des rappels interrompue')
+            self.stopping.wait(60)
+
+    def server_close(self):
+        self.stopping.set()
+        self.worker.join(timeout=2)
+        super().server_close()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version='TechProcess/0.1'
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(20)
+
+    def log_message(self,*_args):
+        pass
+
+    def do_GET(self):
+        self.dispatch('GET')
+
+    def do_POST(self):
+        self.dispatch('POST')
+
+    def reply(self,status,data):
+        raw=json.dumps(data,ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header('Content-Type','application/json; charset=utf-8')
+        self.send_header('Content-Length',str(len(raw)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def dispatch(self,method):
+        try:
+            data={}
+            if method=='POST':
+                try:
+                    length=int(self.headers.get('Content-Length','0'))
+                    if not 0<length<=15*1024*1024:
+                        raise Error('Requête vide ou trop volumineuse.',413)
+                    data=json.loads(self.rfile.read(length))
+                    if not isinstance(data,dict):
+                        raise ValueError
+                except (ValueError,UnicodeDecodeError):
+                    raise Error('Requête JSON invalide.')
+            token=self.headers.get('Authorization','').removeprefix('Bearer ')
+            s=self.server.store
+            path=self.path
+            if method=='GET' and path=='/health':
+                result={'ok':True,'version':'0.1.0','mail_mode':'simulation'}
+            elif method=='GET' and path=='/cards':
+                result=s.cards()
+            elif method=='POST' and path=='/login':
+                result=s.login(data,self.client_address[0])
+            elif method=='POST' and path=='/logout':
+                with s.lock:
+                    s.sessions.pop(token,None)
+                result={'ok':True}
+            elif method=='GET' and path=='/dashboard':
+                result=s.dashboard(token)
+            elif path=='/users':
+                result=s.directory(token) if method=='GET' else s.create_user(token,data)
+            elif method=='GET' and path=='/admin':
+                result=s.admin(token)
+            elif method=='POST' and path=='/reminders':
+                result=s.reminders(token)
+            elif method=='POST' and path=='/processes':
+                result=s.create_process(token,data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)',path)) and method=='GET':
+                result=s.detail(token,int(m[1]))
+            elif (m:=re.fullmatch(r'/processes/(\d+)/members',path)) and method=='POST':
+                result=s.members(token,int(m[1]),data)
+            elif path=='/tasks' and method=='POST':
+                result=s.save_task(token,data)
+            elif (m:=re.fullmatch(r'/tasks/(\d+)',path)) and method=='POST':
+                result=s.save_task(token,data,int(m[1]))
+            elif (m:=re.fullmatch(r'/tasks/(\d+)/documents',path)) and method=='POST':
+                result=s.upload(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/tasks/(\d+)/comments',path)) and method=='POST':
+                result=s.comment(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/documents/(\d+)',path)) and method=='GET':
+                result=s.download(token,int(m[1]))
+            else:
+                raise Error('Adresse inconnue.',404)
+            self.reply(200,result)
+        except Error as exc:
+            self.reply(exc.status,{'error':str(exc)})
+        except (BrokenPipeError,ConnectionResetError,TimeoutError):
+            pass
+        except Exception:
+            logging.exception('Erreur du service central')
+            self.reply(500,{'error':'Erreur interne. Consultez le journal du serveur.'})
+
+
+class Client:
+    def __init__(self,address,ca_file=None):
+        self.address=address.rstrip('/')
+        if not (self.address.startswith('https://') or self.address.startswith('http://127.0.0.1:') or self.address.startswith('http://localhost:')):
+            raise Error('Une connexion partagée doit utiliser HTTPS. HTTP est réservé au mode local.')
+        self.token,self.user='',None
+        self.opener=build_opener(ProxyHandler({}),HTTPSHandler(context=ssl.create_default_context(cafile=ca_file)))
+
+    def request(self,path,data=None):
+        headers={'Content-Type':'application/json'}
+        if self.token:
+            headers['Authorization']='Bearer '+self.token
+        request=Request(self.address+path,data=None if data is None else json.dumps(data).encode(),headers=headers)
+        try:
+            with self.opener.open(request,timeout=12) as response:
+                return json.load(response)
+        except HTTPError as exc:
+            try:
+                message=json.load(exc)['error']
+            except Exception:
+                message=f'Erreur serveur ({exc.code}).'
+            if exc.code==401:
+                self.token,self.user='',None
+            raise Error(message,exc.code)
+        except (URLError,TimeoutError,OSError):
+            raise Error('Serveur indisponible. Vérifiez le réseau et son adresse.',503)
+
+    def login(self,username,password):
+        r=self.request('/login',dict(username=username,password=password))
+        self.token,self.user=r['token'],r['user']
+
+    def logout(self):
+        try:
+            if self.token:
+                self.request('/logout',{})
+        finally:
+            self.token,self.user='',None

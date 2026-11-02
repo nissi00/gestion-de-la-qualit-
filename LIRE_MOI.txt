@@ -1,0 +1,100 @@
+TECH PROCESS — TECH SYSTÈMES
+Première version de bureau 0.1.0 — 30 octobre 2026
+Python / PySide6 + SQLite
+
+POUR ESSAYER SUR WINDOWS
+
+1. Extraire entièrement le ZIP dans un dossier local, par exemple Documents\TechProcess.
+   Ne pas lancer depuis l'intérieur du ZIP.
+2. Installer Python 3.11 ou plus récent en 64 bits si nécessaire. Python 3.12 conseillé.
+   Source officielle : https://www.python.org/downloads/windows/
+   Votre prestataire peut vous accompagner ; cocher l'ajout au PATH si proposé.
+3. Double-cliquer sur LANCER_DEMO_WINDOWS.bat.
+   Le premier lancement télécharge les composants PySide6 (connexion Internet nécessaire).
+   Les suivants réutilisent cette installation.
+4. Cliquer sur une carte pour obtenir la fenêtre de connexion.
+
+Ce paquet contient le programme Python et les lanceurs. Il ne contient pas encore
+d'exécutable Windows autonome précompilé. Un script de construction Windows est fourni.
+
+COMPTES FICTIFS
+
+Mot de passe commun : Demo-2026!
+
+admin  : administration et accès à tous les espaces.
+alice  : coordination audit et qualité ; collaboration fournisseurs.
+bruno  : collaboration audit et qualité ; coordination fournisseurs.
+claire : projet de déploiement seulement ; pas d'accès aux espaces qualité et audit.
+
+PARCOURS CONSEILLÉ
+
+- Ouvrir « Préparation de l'audit » avec alice.
+- Cliquer sur une tâche dans le Gantt : documents et détails à droite.
+- Double-cliquer sur une tâche pour ouvrir sa fiche et modifier le planning.
+- Ajouter un PDF, une photo ou un fichier texte avec « + Ajouter ».
+- Un document obligatoire manquant empêche de terminer la tâche.
+- Consulter les commentaires d'une tâche depuis le bouton « Commentaires ».
+- Revenir à l'accueil et ouvrir « Management de la qualité » : la connexion reste active.
+- Tenter « Déploiement d'un outil interne » avec alice : accès refusé.
+- Consulter « Mon tableau de bord » pour les tâches affectées à alice.
+- Quitter l'application, puis la relancer : une nouvelle connexion sera demandée.
+- Avec bruno, tester la mise à jour de ses tâches : statut et avancement modifiables,
+  dates du planning de l'audit réservées au coordinateur.
+- Avec admin, créer un espace et des comptes. Dans l'espace, utiliser l'onglet
+  « Équipe et sous-espaces » pour ajouter les collaborateurs avant de leur affecter des tâches.
+- Administration > Rappels simulés permet de contrôler les messages préparés.
+
+CE QUI EST INCLUS
+
+Accueil avec cartes publiques internes, recherche, projets et processus hiérarchiques ;
+comptes personnels et autorisations par espace ; Gantt natif avec dépendances fin-début ;
+responsables, dates, statuts et avancement ; documents attendus et disponibles ;
+commentaires et historique ; tableau de bord personnel ; administration ;
+rappels simulés avec dédoublonnage ; utilitaire de sauvegarde SQLite et documents.
+
+La session se termine lorsque l'on quitte complètement l'application ou avec
+« Se déconnecter ». Réduire la fenêtre ou revenir à l'accueil conserve la connexion.
+Une limite technique de 12 heures s'applique aussi. Les jetons ne sont pas mémorisés sur disque.
+
+DOCUMENTS
+
+10 Mo maximum par document. PDF, PNG, JPG, JPEG, GIF, WEBP, TXT, CSV, DOCX, XLSX,
+PPTX, ODT et ODS. La liste s'affiche dans le panneau latéral. L'ouverture utilise le
+lecteur installé sur le poste. Une copie enregistrée volontairement reste sur ce poste.
+Le rôle administrateur donne accès à tous les espaces.
+
+RAPPELS
+
+AUCUN MAIL N'EST ENVOYÉ. AUCUN COMPTE OUTLOOK N'EST CONNECTÉ.
+Le service évalue les échéances chaque minute : rappel avant l'échéance selon la fiche,
+le jour même puis chaque jour de retard. Un rappel maximum par tâche, responsable,
+échéance et jour. Tâches terminées ou annulées exclues des nouveaux rappels.
+Au redémarrage, seuls les rappels du jour sont évalués ; pas de rattrapage massif.
+Les envois réels Microsoft 365 et l'escalade au coordinateur restent à intégrer.
+
+DONNÉES DE DÉMONSTRATION
+
+Windows : %LOCALAPPDATA%\TechProcess\demonstration
+Elles sont conservées entre les lancements. Le service local s'arrête à la fermeture :
+pas de simulation pendant que l'application est fermée en mode démonstration.
+Utiliser des données fictives pour les essais de ce pilote.
+
+UTILISATION PARTAGÉE DANS L'ENTREPRISE
+
+Le paquet n'est pas installé sur votre serveur. Il comprend aussi un mode client/serveur
+à configurer avec votre prestataire (voir GUIDE_TECHNIQUE.md).
+Ne pas placer le fichier SQLite dans un dossier réseau ouvert directement par les postes.
+Le service central et SQLite doivent fonctionner sur la même machine.
+
+LIMITES DU PILOTE
+
+Pas encore de connexion Microsoft, d'envoi mail réel, de workflow d'approbation des
+procédures, de versions documentaires, de non-conformités, de tâches récurrentes,
+de récupération de mot de passe, de désactivation de compte ni d'archivage/suppression
+d'espaces. Le Gantt s'édite par formulaire, sans glisser-déposer ni recalcul automatique
+des autres dates. Les droits d'un sous-processus sont indépendants du parent.
+Les vues s'actualisent à l'ouverture ou avec « Actualiser ». Pas de mode hors connexion.
+
+Le programme est vérifié sous Linux avec Python 3.12 et un rendu Qt hors écran.
+Le lancement et la compilation d'un EXE doivent être confirmés sur un poste Windows.
+Les captures dans le dossier apercus illustrent les écrans réellement rendus.

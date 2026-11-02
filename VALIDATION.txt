@@ -1,0 +1,28 @@
+Tech Process 0.1.0 — validation du 30 octobre 2026
+
+Environnement : Linux, Python 3.12.14, PySide6 6.10.1, Qt hors écran.
+
+15 tests automatisés métier/transport réussis :
+- Catalogue public limité aux métadonnées.
+- Autorisations des espaces et indépendance des sous-processus.
+- Empreintes des mots de passe et limitation des échecs de connexion.
+- Modifications d'un collaborateur limitées à ses propres tâches.
+- Refus des versions périmées lors d'une modification concurrente.
+- Dates, dépendances fin-début et cycles.
+- Autorisation des documents, contrôle des noms/formats et pièce obligatoire.
+- Affectation aux membres et retrait d'un membre ayant des tâches.
+- Commentaires et tableau de bord personnel.
+- Création de comptes et d'espaces par l'administrateur.
+- Déduplication des rappels et exclusion des tâches terminées/annulées.
+- Persistance des données après redémarrage, sans persistance des sessions.
+- Sauvegarde et restauration avec documents.
+- Parcours client/serveur, déconnexion et nouvelle session.
+- Requêtes invalides et exigence HTTPS pour le réseau partagé.
+
+Parcours GUI natif Qt réussi : clic sur une carte, fenêtre modale de connexion,
+maintien de la session au retour à l'accueil, refus d'accès, création d'une tâche
+par formulaire, fermeture/déconnexion, tableau de bord et administration.
+Captures réelles de l'interface jointes dans apercus/.
+
+Le lancement et le packaging Windows ne sont pas validés dans cet environnement.
+Les mails sont simulés : aucune connexion ni émission Outlook réelle n'est activée.

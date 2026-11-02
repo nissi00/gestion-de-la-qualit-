@@ -1,6 +1,7 @@
 import argparse
 import getpass
 import logging
+import json
 import os
 import ssl
 import sys
@@ -9,6 +10,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from core import Store,Error
 from transport import Server,Client
+from version import APP_VERSION, DATA_SCHEMA
 
 
 def main():
@@ -23,7 +25,21 @@ def main():
     p.add_argument('--cert')
     p.add_argument('--key')
     p.add_argument('--init-admin',action='store_true')
+    p.add_argument('--check-installation', type=Path, help='Contrôle interne sans ouverture de données')
+    p.add_argument('--version', action='version', version=APP_VERSION)
     args=p.parse_args()
+    if args.check_installation:
+        try:
+            import PySide6.QtWidgets
+            import ui, widgets
+            result = {'ok': True, 'version': APP_VERSION, 'data_schema': DATA_SCHEMA}
+            code = 0
+        except Exception as exc:
+            result = {'ok': False, 'error': str(exc)}
+            code = 1
+        args.check_installation.parent.mkdir(parents=True, exist_ok=True)
+        args.check_installation.write_text(json.dumps(result), encoding='utf-8')
+        return code
     if args.server and (args.serve or args.demo or args.init_admin):
         p.error('--server est incompatible avec --serve, --demo et --init-admin.')
     root=Path(os.environ.get('LOCALAPPDATA',Path.home()/'.local'/'share'))/'TechProcess'
@@ -86,8 +102,11 @@ def main():
         print('Tech Process : '+str(exc),file=sys.stderr)
         if service:
             service.server_close()
-        return 1
+        # Une indisponibilité réseau ou un réglage invalide ne prouve pas que
+        # l'exécutable installé est défectueux : le lanceur ne doit pas le bannir.
+        return 75 if isinstance(exc,OSError) or getattr(exc,'status',0)>=500 else 78
 
 
 if __name__=='__main__':
     raise SystemExit(main())
+

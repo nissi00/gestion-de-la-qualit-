@@ -1,3 +1,18 @@
+Tech Process 0.2 — mise à jour de validation du 2 novembre 2026
+
+42 tests automatisés réussis : 15 métier/transport et 27 tests de mise à jour,
+publication, lancement et packaging. Parcours Qt hors écran réussi ; le contrôle
+--check-installation réussit sans ouvrir les données.
+
+Vérifications nouvelles : activation atomique, conservation des données et de la
+dernière version saine, refus des paquets altérés et chemins dangereux, panne de
+flux, quarantaine d'une version défectueuse, distinction entre panne du service
+et défaut du programme, verrou interprocessus et publication centralisée.
+
+Les contrôles des exécutables Windows réels sont automatisés dans GitHub Actions.
+Consulter le résultat de la construction avant de diffuser la release.
+
+Historique de validation du pilote initial :
 Tech Process 0.1.0 — validation du 30 octobre 2026
 
 Environnement : Linux, Python 3.12.14, PySide6 6.10.1, Qt hors écran.
@@ -26,3 +41,4 @@ Captures réelles de l'interface jointes dans apercus/.
 
 Le lancement et le packaging Windows ne sont pas validés dans cet environnement.
 Les mails sont simulés : aucune connexion ni émission Outlook réelle n'est activée.
+

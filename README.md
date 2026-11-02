@@ -2,7 +2,7 @@
 
 Application de bureau interne de gestion de projets et de processus qualité pour **Tech Systèmes**, développée avec Python, PySide6 et SQLite.
 
-**Version pilote : 0.1.0. Les rappels sont simulés : aucun mail Outlook n'est envoyé.**
+**Série pilote : 0.2.x, avec lanceur de mises à jour automatiques. Les rappels sont simulés : aucun mail Outlook n'est envoyé.**
 
 ## Fonctionnalités
 
@@ -13,10 +13,15 @@ Application de bureau interne de gestion de projets et de processus qualité pou
 - Documents par tâche, indicateurs de pièces attendues, commentaires et historique des actions.
 - Tableau de bord personnel, administration et simulation des rappels dédoublonnés.
 - Service central interne et utilitaire de sauvegarde SQLite avec documents.
+- Construction Windows automatisée, publication des versions et lanceur qui installe une version vérifiée avant ouverture.
 
 ## Démarrer sur Windows
 
-Installer Python 3.11+ 64 bits (Python 3.12 conseillé), extraire les sources puis lancer **`LANCER_DEMO_WINDOWS.bat`**. Le premier lancement installe les dépendances et nécessite Internet.
+Pour les utilisateurs, récupérer **une fois** le paquet d'installation d'une release Windows validée, l'extraire et lancer **`TechProcessDemarrer.exe`**. Python n'est pas nécessaire sur leurs postes. Pour les versions suivantes, le lanceur utilise le flux interne configuré par l'informatique ; les collaborateurs ne téléchargent plus le projet et ne reconstruisent plus l'exécutable.
+
+Le passage depuis l'ancien exécutable 0.1 nécessite cette transition unique. Le flux local inclus dans le paquet permet le premier essai ; il faut ensuite configurer son alimentation automatique depuis GitHub et le partage réel de l'entreprise. Voir [UPDATE_AUTOMATIQUE.md](UPDATE_AUTOMATIQUE.md).
+
+Pour essayer ou développer depuis les sources, installer Python 3.11+ 64 bits (Python 3.12 conseillé) et lancer **`LANCER_DEMO_WINDOWS.bat`**. Le premier lancement installe les dépendances et nécessite Internet.
 
 Compte fictif : **`admin` / `Demo-2026!`**. Comptes supplémentaires pour tester les droits : `alice`, `bruno`, `claire`, avec le même mot de passe de démonstration. Ne pas les utiliser pour une installation réelle.
 
@@ -45,7 +50,7 @@ Conserver chaque dossier complet avec ses composants. Le dépôt versionne les s
 
 Les clients de bureau communiquent avec un service central interne. SQLite et les documents restent sur le disque de cette machine ; les clients ne doivent pas ouvrir directement une base placée dans un partage réseau.
 
-Voir [GUIDE_TECHNIQUE.md](GUIDE_TECHNIQUE.md) pour HTTPS, l'initialisation du premier compte, les clients, les sauvegardes et la restauration. Le déploiement sur TECH26 et l'intégration dans Toolhub restent à configurer avec l'informatique. Ce dépôt n'effectue aucun déploiement automatique.
+Voir [GUIDE_TECHNIQUE.md](GUIDE_TECHNIQUE.md) pour HTTPS, l'initialisation du premier compte, les clients, les sauvegardes et la restauration, et [UPDATE_AUTOMATIQUE.md](UPDATE_AUTOMATIQUE.md) pour la distribution automatique des versions. Le partage réel, la machine de publication, le déploiement sur TECH26 et la cible Toolhub restent à configurer avec l'informatique. Le lanceur ne met pas à jour le service central ni son schéma de données.
 
 ## Tests
 
@@ -55,13 +60,15 @@ python -m unittest discover -s tests -v
 QT_QPA_PLATFORM=offscreen python tests/gui_smoke.py
 ```
 
-Les 15 tests métier/transport couvrent les droits, sessions, documents, dépendances, versions concurrentes, rappels, persistance et restauration. Les tests emploient des données temporaires. Les captures Qt jointes sont fictives.
+La suite métier/transport couvre les droits, sessions, documents, dépendances, versions concurrentes, rappels, persistance et restauration. Les tests de mise à jour vérifient aussi l'intégrité des paquets, l'activation et la conservation d'une version utilisable après un échec. Les tests emploient des données temporaires. Les captures Qt jointes sont fictives.
 
 ## Documentation et limites
 
 - [Notice utilisateur](LIRE_MOI.txt)
 - [Guide technique](GUIDE_TECHNIQUE.md)
+- [Mises à jour automatiques](UPDATE_AUTOMATIQUE.md)
 - [Validation](VALIDATION.txt)
 - [Aperçus de l'interface](apercus/)
 
-La version actuelle ne comprend pas l'envoi réel de mails, la connexion Microsoft, les mises à jour et migrations automatiques, le glisser-déposer des tâches, ni le workflow de versions et d'approbation des procédures. Les dépendances ne recalculent pas automatiquement les dates. Sauvegarder la base et les documents avant toute mise à jour.
+La version actuelle ne comprend pas l'envoi réel de mails, la connexion Microsoft, les migrations automatiques de la base, le glisser-déposer des tâches, ni le workflow de versions et d'approbation des procédures. Les mises à jour automatiques des clients sont limitées au schéma de données compatible ; le processus de publication doit être configuré et validé dans l'entreprise. Les dépendances ne recalculent pas automatiquement les dates. Sauvegarder la base et les documents avant une mise à jour du service central ou une migration.
+

@@ -1,0 +1,101 @@
+"""Vérifie les exécutables construits et le démarrage natif sur Windows."""
+from __future__ import annotations
+import argparse
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+
+def run_checked(command, result):
+    env = os.environ.copy()
+    env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    process = subprocess.run([str(v) for v in command], timeout=100, env=env, capture_output=True)
+    if process.returncode or not result.is_file():
+        raise RuntimeError(f'Échec du contrôle exécutable ({process.returncode}) : {command[0]}')
+    data = json.loads(result.read_text(encoding='utf-8'))
+    if not data.get('ok'):
+        raise RuntimeError(str(data))
+    return data
+
+
+def check_gui(executable, data_dir):
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL('user32', use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    env = os.environ.copy()
+    env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    process = subprocess.Popen([str(executable), '--demo', '--data-dir', str(data_dir)], env=env)
+    windows = []
+    @callback_type
+    def observe(hwnd, _value):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == process.pid and user32.IsWindowVisible(hwnd):
+            windows.append(hwnd)
+        return True
+    try:
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            user32.EnumWindows(observe, 0)
+            if windows:
+                break
+            if process.poll() is not None:
+                raise RuntimeError('Le client compilé s’est arrêté avant d’afficher sa fenêtre.')
+            time.sleep(0.25)
+        if not windows:
+            raise RuntimeError('La fenêtre du client compilé est introuvable.')
+        for hwnd in windows:
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE, uniquement au PID de ce test.
+        if process.wait(timeout=30):
+            raise RuntimeError('Le client compilé s’est fermé avec une erreur.')
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=15)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--directory', required=True, type=Path)
+    args = parser.parse_args()
+    output = args.directory.resolve()
+    manifest = json.loads((output / 'channel.json').read_text(encoding='utf-8'))
+    version = manifest['version']
+    if os.name != 'nt':
+        raise RuntimeError('Ce contrôle des exécutables doit être lancé sur Windows.')
+    with tempfile.TemporaryDirectory(prefix='techprocess-smoke-') as tmp:
+        root = Path(tmp)
+        initial = root / 'installation'
+        with zipfile.ZipFile(output / f'TechProcess-Installation-{version}.zip') as archive:
+            archive.extractall(initial)
+        launcher = initial / 'TechProcessDemarrer.exe'
+        result = root / 'launcher-check.json'
+        assert run_checked([launcher, '--self-test', result], result)['launcher_protocol'] == 1
+        publisher = initial / 'administration' / 'TechProcessPublication.exe'
+        pub_result = root / 'publisher-check.json'
+        run_checked([publisher, '--self-test', pub_result], pub_result)
+        cache = root / 'cache'
+        first = root / 'first.json'
+        command = [launcher, '--headless', '--install-only', '--feed', initial / 'updates', '--cache', cache]
+        installed = run_checked([*command, '--result', first], first)
+        assert installed['version'] == version and not installed['warning']
+        second = root / 'second.json'
+        again = run_checked([*command, '--result', second], second)
+        assert again['directory'] == installed['directory'] and not again['warning']
+        check_gui(Path(installed['directory']) / 'TechProcess.exe', root / 'demo-data')
+        assert (root / 'demo-data' / 'tech_process.sqlite3').is_file()
+    print('Exécutables vérifiés : client, lanceur, publication Windows, installation et démarrage GUI.')
+
+
+if __name__ == '__main__':
+    main()

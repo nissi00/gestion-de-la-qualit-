@@ -176,7 +176,7 @@ class InstallationTests(Fixture):
 class PackageTests(Fixture):
     def test_unsafe_paths_are_rejected(self):
         for name in ['../escape', '/absolute', 'C:/escape', 'a\\escape', 'NUL.txt', 'a/CON',
-                     'a/../escape', 'a/./file', 'a//file', 'trailing. ', 'file:stream']:
+                     'a/../escape', 'a/./file', 'a//file', 'trailing. ', 'file:stream', 'a\x00suffix']:
             with self.subTest(name=name):
                 manifest = self.release(entries=[('TechProcess.exe', b'program-0.2.1'), (name, b'bad')])
                 target = self.root / 'stage'
@@ -186,6 +186,11 @@ class PackageTests(Fixture):
                 import shutil
                 shutil.rmtree(target)
         self.assertFalse((self.root / 'escape').exists())
+
+    def test_windows_zip_normalization_is_rejected(self):
+        manifest = self.release(entries=[('TechProcess.exe', b'program-0.2.1'), ('a\\escape', b'bad')])
+        with mock.patch.object(zipfile.os, 'sep', '\\'), self.assertRaises(core.UpdateError):
+            core.safe_extract(self.feed / manifest['package']['file'], self.root / 'stage-windows')
 
     def test_symlink_and_case_collisions_rejected(self):
         archive = self.root / 'unsafe.zip'

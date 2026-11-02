@@ -200,6 +200,8 @@ def safe_extract(archive, target):
         if len(infos) > MAX_FILES:
             raise UpdateError('Le paquet contient trop de fichiers.')
         for info in infos:
+            if info.orig_filename != info.filename:
+                raise UpdateError('Nom de fichier normalisé interdit dans le paquet.')
             name = info.filename.rstrip('/')
             parts = PurePosixPath(name).parts
             if not parts or '\\' in name or any(ch in name for ch in ':<>"|?*') or any(ord(ch) < 32 for ch in name) or name.startswith('/') or any(p in ('.', '..') or p.rstrip(' .') != p or p.split('.')[0].upper() in reserved for p in parts):

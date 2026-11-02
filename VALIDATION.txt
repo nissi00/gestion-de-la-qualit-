@@ -1,6 +1,6 @@
 Tech Process 0.2 — mise à jour de validation du 2 novembre 2026
 
-41 tests automatisés réussis : 15 métier/transport et 26 tests de mise à jour,
+42 tests automatisés réussis : 15 métier/transport et 27 tests de mise à jour,
 publication, lancement et packaging. Parcours Qt hors écran réussi ; le contrôle
 --check-installation réussit sans ouvrir les données.
 

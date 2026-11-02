@@ -83,7 +83,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             $existing = $existingJson | ConvertFrom-Json
             if (-not $existing.isDraft -or $existing.targetCommitish -ne $env:GITHUB_SHA) {
-              throw 'Une version publiée ou provenant d’un autre commit existe déjà : aucun fichier ne sera remplacé.'
+              throw "Une version publiée ou provenant d'un autre commit existe déjà : aucun fichier ne sera remplacé."
             }
           } else {
             gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --draft --title "Tech Process $env:VERSION" --notes "Version Windows construite et vérifiée automatiquement. Le lanceur récupère les mises à jour depuis le flux interne configuré."

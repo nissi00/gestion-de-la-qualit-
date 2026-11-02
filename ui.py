@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor,QDesktopServices
 from PySide6.QtWidgets import (QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QGridLayout,QScrollArea,QSplitter,QTabWidget,
     QListWidget,QListWidgetItem,QLineEdit,QTextEdit,QComboBox,QCheckBox,QDialog,QMessageBox,QFileDialog,QSizePolicy,QDialogButtonBox)
 from core import Error
+from version import APP_VERSION
 from widgets import STYLE,label,button,panel,table,Login,TaskForm,Form,Gantt
 
 
@@ -30,7 +31,7 @@ class MainWindow(QMainWindow):
         s.addStretch();s.addWidget(label('PROJETS & QUALITÉ'));s.addWidget(label('Un planning partagé.\nDes responsabilités claires.\nLes documents au bon endroit.',wrap=True));s.addSpacing(22)
         self.user_label=label('Session non connectée',wrap=True);s.addWidget(self.user_label)
         self.logout_button=button('Se déconnecter',self.action(self.logout));s.addWidget(self.logout_button)
-        s.addSpacing(8);s.addWidget(label('VERSION PILOTE · 0.1.0'));base.addWidget(side)
+        s.addSpacing(8);s.addWidget(label('VERSION PILOTE · ' + APP_VERSION));base.addWidget(side)
         right=QWidget();r=QVBoxLayout(right);r.setContentsMargins(0,0,0,0);r.setSpacing(0)
         top=panel('top');tr=QHBoxLayout(top);tr.setContentsMargins(28,16,28,16)
         tr.addWidget(label('Pilotage des projets et des processus','subtitle'));tr.addStretch()
@@ -307,3 +308,4 @@ class MainWindow(QMainWindow):
         try:self.temp.cleanup()
         except OSError:pass
         event.accept()
+

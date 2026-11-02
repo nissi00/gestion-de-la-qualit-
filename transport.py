@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPSHandler, ProxyHandler
 from core import Error
+from version import APP_VERSION, DATA_SCHEMA, SERVER_API
 
 
 class Server(ThreadingHTTPServer):
@@ -35,7 +36,7 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version='TechProcess/0.1'
+    server_version='TechProcess/' + APP_VERSION
     def setup(self):
         super().setup()
         self.connection.settimeout(20)
@@ -76,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
             s=self.server.store
             path=self.path
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':'0.1.0','mail_mode':'simulation'}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':'simulation','data_schema':DATA_SCHEMA,'api_version':SERVER_API}
             elif method=='GET' and path=='/cards':
                 result=s.cards()
             elif method=='POST' and path=='/login':
@@ -158,3 +159,4 @@ class Client:
                 self.request('/logout',{})
         finally:
             self.token,self.user='',None
+

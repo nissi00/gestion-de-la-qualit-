@@ -1,8 +1,26 @@
 TECH PROCESS — TECH SYSTÈMES
-Première version de bureau 0.1.0 — 30 octobre 2026
+Série de bureau 0.2.x — mises à jour automatiques du client
 Python / PySide6 + SQLite
 
 POUR ESSAYER SUR WINDOWS
+
+Avec le paquet d'installation d'une release Windows validée :
+
+1. Extraire entièrement le paquet dans un dossier local.
+2. Double-cliquer sur TechProcessDemarrer.exe.
+3. Le lanceur vérifie la version, installe les fichiers nécessaires puis ouvre l'application.
+
+Python n'est pas nécessaire pour ce paquet compilé. Les personnes utilisant l'ancienne
+version 0.1 doivent effectuer ce changement UNE FOIS. Ensuite, une fois la publication
+interne configurée, elles gardent le même lanceur et ne téléchargent plus le projet à
+chaque version. Toolhub pourra ouvrir ce même lanceur depuis le serveur commun.
+
+Le paquet contient un premier dossier updates pour les essais. Ce dossier ne recevra
+les prochaines versions que lorsque l'alimentation depuis GitHub aura été configurée.
+Le chemin réel du partage et l'accès à TECH26 restent à préparer avec l'informatique.
+La procédure complète est dans UPDATE_AUTOMATIQUE.md.
+
+Pour lancer les sources Python plutôt que le paquet compilé :
 
 1. Extraire entièrement le ZIP dans un dossier local, par exemple Documents\TechProcess.
    Ne pas lancer depuis l'intérieur du ZIP.
@@ -14,8 +32,8 @@ POUR ESSAYER SUR WINDOWS
    Les suivants réutilisent cette installation.
 4. Cliquer sur une carte pour obtenir la fenêtre de connexion.
 
-Ce paquet contient le programme Python et les lanceurs. Il ne contient pas encore
-d'exécutable Windows autonome précompilé. Un script de construction Windows est fourni.
+Le dépôt de sources contient aussi un script de construction Windows pour les développeurs.
+Les collaborateurs utilisent le paquet compilé et son lanceur.
 
 COMPTES FICTIFS
 
@@ -51,6 +69,7 @@ comptes personnels et autorisations par espace ; Gantt natif avec dépendances f
 responsables, dates, statuts et avancement ; documents attendus et disponibles ;
 commentaires et historique ; tableau de bord personnel ; administration ;
 rappels simulés avec dédoublonnage ; utilitaire de sauvegarde SQLite et documents.
+Le lanceur peut mettre à jour automatiquement les programmes depuis le flux interne configuré.
 
 La session se termine lorsque l'on quitte complètement l'application ou avec
 « Se déconnecter ». Réduire la fenêtre ou revenir à l'accueil conserve la connexion.
@@ -81,10 +100,28 @@ Utiliser des données fictives pour les essais de ce pilote.
 
 UTILISATION PARTAGÉE DANS L'ENTREPRISE
 
-Le paquet n'est pas installé sur votre serveur. Il comprend aussi un mode client/serveur
-à configurer avec votre prestataire (voir GUIDE_TECHNIQUE.md).
+Le mode client/serveur reste à configurer avec votre prestataire (voir GUIDE_TECHNIQUE.md).
 Ne pas placer le fichier SQLite dans un dossier réseau ouvert directement par les postes.
 Le service central et SQLite doivent fonctionner sur la même machine.
+
+MISES À JOUR APRÈS LA CONFIGURATION INITIALE
+
+Les utilisateurs continuent à cliquer sur TechProcess dans Toolhub. Le lanceur vérifie
+la version du dossier interne et prépare la nouvelle copie locale avant d'ouvrir l'application.
+Une application déjà ouverte n'est pas fermée pour imposer une mise à jour.
+Les fichiers du programme sont conservés sous %LOCALAPPDATA%\TechProcess\versions.
+La base de démonstration reste dans demonstration ; les bases et documents ne sont pas remplacés.
+
+Un responsable configure une machine de publication autorisée à lire les releases GitHub
+privées et à écrire dans le partage. Le jeton de lecture reste dans le Gestionnaire
+d'informations d'identification Windows de ce compte ; aucun compte GitHub n'est demandé
+aux collaborateurs. Une tâche utilisateur peut vérifier les versions à la connexion et
+toutes les 15 minutes, pendant que cette machine est allumée et que ce compte est connecté.
+Un fonctionnement permanent sans session ouverte nécessite une configuration informatique.
+
+En cas de paquet invalide ou de flux inaccessible, une version locale déjà vérifiée est
+conservée lorsqu'elle existe. Le premier démarrage nécessite un paquet accessible et valide.
+Le service central, son redémarrage et les migrations de sa base restent des opérations distinctes.
 
 LIMITES DU PILOTE
 
@@ -95,6 +132,8 @@ d'espaces. Le Gantt s'édite par formulaire, sans glisser-déposer ni recalcul a
 des autres dates. Les droits d'un sous-processus sont indépendants du parent.
 Les vues s'actualisent à l'ouverture ou avec « Actualiser ». Pas de mode hors connexion.
 
-Le programme est vérifié sous Linux avec Python 3.12 et un rendu Qt hors écran.
-Le lancement et la compilation d'un EXE doivent être confirmés sur un poste Windows.
+Le programme dispose de vérifications métier et de rendu Qt hors écran. Les paquets Windows
+doivent réussir les contrôles de construction et de démarrage avant diffusion. Le lancement
+depuis le partage réel et Toolhub doit aussi être validé sur les postes de l'entreprise.
 Les captures dans le dossier apercus illustrent les écrans réellement rendus.
+

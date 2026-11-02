@@ -72,7 +72,7 @@ def start_application(installer, directory, config, previous=False, started=lamb
         cwd=directory, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     started()
     code = process.wait()
-    if code and time.monotonic() - begin < 10 and not previous:
+    if code and code not in (75, 78) and time.monotonic() - begin < 10 and not previous:
         logging.error('Échec de démarrage de la version courante, code %s', code)
         directory = installer.rollback()
         return start_application(installer, directory, config, previous=True, started=started)
@@ -84,7 +84,7 @@ def headless(args, config, cache):
         installer = Installer(cache)
         directory, warning = installer.prepare(Feed(config['feed'], config.get('ca_file')))
         result = {'ok': True, 'directory': str(directory), 'warning': warning,
-                  'version': installer.state()['current']['version']}
+                  'version': directory.name.split('-', 1)[0]}
         if args.result:
             atomic_json(args.result, result)
         if not args.install_only:

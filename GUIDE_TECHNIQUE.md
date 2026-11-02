@@ -1,5 +1,7 @@
 # Tech Process — guide technique du pilote
 
+La série 0.2.x ajoute la construction et la distribution automatiques du client Windows. La configuration détaillée de ce circuit figure dans [UPDATE_AUTOMATIQUE.md](UPDATE_AUTOMATIQUE.md). Ce guide conserve les procédures de développement, de service central et de sauvegarde.
+
 ## Installation
 
 Python 3.11+ 64 bits, testé avec Python 3.12 et PySide6 6.10.1. Ouvrir un terminal dans le dossier contenant les sources :
@@ -12,7 +14,7 @@ python -m pip install -r requirements.txt
 python app.py --demo
 ```
 
-Les sources `app.py`, `core.py`, `transport.py`, `widgets.py`, `ui.py` doivent rester ensemble. Le service seul utilise la bibliothèque standard et ne charge pas Qt.
+Les sources `app.py`, `core.py`, `transport.py`, `widgets.py`, `ui.py`, `version.py` doivent rester ensemble. Le service seul utilise la bibliothèque standard et ne charge pas Qt.
 
 ## Architecture et réseau interne
 
@@ -47,7 +49,11 @@ Sur un poste Windows avec Python 64 bits, lancer **CONSTRUIRE_EXE_WINDOWS.bat**.
 - `dist\TechProcess\TechProcess.exe` : interface, démo par défaut ou `--server ...` dans un raccourci.
 - `dist\TechProcessServeur\TechProcessServeur.exe` : console pour le service et l'initialisation.
 
-Distribuer les dossiers complets et conserver les informations de licence Qt/PySide6 associées aux composants. La compilation, la signature et le déploiement Windows restent à vérifier sur les postes cibles. Référence des licences : https://doc.qt.io/qtforpython-6/licenses.html . Les sources de l'application sont fournies pour l'utilisation et l'adaptation internes.
+Distribuer les dossiers complets et conserver les informations de licence Qt/PySide6 associées aux composants. Référence des licences : https://doc.qt.io/qtforpython-6/licenses.html . Les sources de l'application sont fournies pour l'utilisation et l'adaptation internes.
+
+Le circuit automatique construit également `TechProcessDemarrer.exe` et l'outil d'administration `TechProcessPublication.exe`. La cible stable de Toolhub devient le lanceur. Il copie chaque version vérifiée dans `%LOCALAPPDATA%\TechProcess\versions`, en dehors des bases et documents. Le paquet d'installation d'une release contient un premier flux `updates` pour le démarrage initial ; il ne reçoit les versions suivantes que si la publication est configurée.
+
+Les exécutables distribués par ce circuit ne sont pas présentés comme signés numériquement. Les empreintes SHA-256 ne remplacent pas une signature d'éditeur. Le partage doit être en lecture/exécution pour les collaborateurs et en écriture uniquement pour le compte de publication. Voir [les contrôles et prérequis de déploiement](UPDATE_AUTOMATIQUE.md).
 
 ## Sauvegarde et restauration
 
@@ -68,7 +74,8 @@ Pour restaurer : arrêter le service, garder le dossier actuel intact, extraire 
 - Journal technique tournant de 1 Mo avec trois copies, sans mots de passe ni jetons. Historique métier conservé en base.
 - Rappels exclusivement simulés, dédoublonnés en base ; intégration Microsoft Graph et autorisations de boîte mail non configurées.
 - Requêtes client synchrones, délai maximal 12 secondes : une opération réseau lente peut momentanément immobiliser le pilote.
-- Pas de mode hors connexion, de migration automatique entre versions, de désactivation/récupération des comptes ni d'archivage. Sauvegarder avant toute évolution du schéma.
+- Le lanceur peut conserver une version locale utilisable si le flux de mises à jour est indisponible. Cela ne constitue pas un mode hors connexion des données partagées : le service central reste nécessaire.
+- Le flux automatique n'accepte que le schéma de données compatible (`data_schema: 1`). Pas de migration automatique entre schémas, de désactivation/récupération des comptes ni d'archivage. Sauvegarder avant toute évolution du schéma. Le service central n'est pas remplacé automatiquement par le lanceur.
 
 ## Vérifications
 
@@ -81,3 +88,4 @@ python tests/gui_smoke.py
 ```
 
 Les vérifications utilisent des données temporaires indépendantes des données de démonstration.
+

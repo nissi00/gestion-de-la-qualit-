@@ -5,6 +5,7 @@ __pycache__/
 venv/
 build/
 dist/
+release-out/
 *.spec
 .pytest_cache/
 captures-test/
@@ -37,3 +38,4 @@ certificates/
 Thumbs.db
 .idea/
 .vscode/
+

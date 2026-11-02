@@ -1,11 +1,13 @@
 """Vérifications du flux de mise à jour sans réseau et sans données réelles."""
 import argparse
+import base64
 import copy
 import ctypes
 import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -294,6 +296,41 @@ class PublisherTests(Fixture):
             publisher.mirror(github, destination)
         self.assertEqual((destination / 'channel.json').read_bytes(), before)
         self.assertFalse((destination / github.manifest['package']['file']).exists())
+        self.assertFalse(list(destination.glob('.incoming-*')))
+
+    @unittest.skipUnless(os.name == 'nt', 'Verification des ACL Windows')
+    def test_published_package_inherits_shared_read_permissions(self):
+        manifest = self.release()
+        destination = self.root / 'shared-windows'
+        destination.mkdir()
+        subprocess.run(['icacls.exe', str(destination), '/grant', '*S-1-5-11:(OI)(CI)(RX)'],
+                       check=True, capture_output=True, timeout=20)
+        publisher.mirror(self.github(manifest), destination)
+        environment = os.environ.copy()
+        environment['TP_TEST_ACL_PATH'] = str(destination / manifest['package']['file'])
+        script = """
+$ErrorActionPreference = 'Stop'
+$acl = Get-Acl -LiteralPath $env:TP_TEST_ACL_PATH
+ConvertTo-Json -Compress -InputObject @($acl.Access | ForEach-Object {
+    [pscustomobject]@{
+        sid = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+        inherited = $_.IsInherited
+        rights = [int]$_.FileSystemRights
+        type = $_.AccessControlType.ToString()
+    }
+})
+"""
+        command = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+        shell = shutil.which('pwsh') or 'powershell.exe'
+        result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-EncodedCommand', command],
+                                text=True, env=environment, capture_output=True,
+                                timeout=20)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        access = json.loads(result.stdout)
+        readers = [ace for ace in access if ace['sid'] == 'S-1-5-11' and ace['type'] == 'Allow']
+        self.assertTrue(any(ace['inherited'] and ace['rights'] & 1 for ace in readers), access)
+        self.assertFalse(any(ace['rights'] & 2 for ace in readers), access)
+        self.assertFalse(list(destination.glob('.incoming-*')))
 
     def test_mirror_rejects_wrong_tag_missing_asset_and_downgrade(self):
         manifest = self.release('0.2.2')
@@ -383,6 +420,7 @@ class ReleasePackagingTests(Fixture):
         publication.write_bytes(b'publisher')
         output = self.root / 'release'
         manifest = package_release(client, launch, publication, server, output, '0.2.7')
+        self.assertEqual((output / 'TechProcessPublication.exe').read_bytes(), b'publisher')
         self.assertEqual(manifest['package']['sha256'], core.sha256(output / manifest['package']['file']))
         installed, warning = self.installer.prepare(core.Feed(str(output)))
         self.assertFalse(warning)

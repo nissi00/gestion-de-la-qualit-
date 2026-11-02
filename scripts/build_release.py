@@ -27,6 +27,7 @@ def package_release(client_dir, launcher_exe, publisher_exe, server_dir, output,
     version_tuple(version)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(publisher_exe, output / 'TechProcessPublication.exe')
     client_dir, server_dir = Path(client_dir), Path(server_dir)
     if not (client_dir / 'TechProcess.exe').is_file():
         raise ValueError('TechProcess.exe absent de la construction.')

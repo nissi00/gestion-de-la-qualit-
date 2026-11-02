@@ -16,7 +16,6 @@ import re
 import ssl
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 from ctypes import wintypes
@@ -168,8 +167,11 @@ def mirror(github, directory):
         if destination.exists() and sha256(destination) != package['sha256']:
             raise UpdateError('Un paquet existant a été altéré. Publication interrompue.')
         if not destination.exists():
-            with tempfile.TemporaryDirectory(prefix='.incoming-', dir=directory) as tmp:
-                path = Path(tmp) / 'package.zip'
+            # Creer le fichier dans le partage pour heriter de ses ACL Windows.
+            # Un TemporaryDirectory prive transmettrait ses restrictions au ZIP
+            # lors du renommage et empecherait les collaborateurs de le lire.
+            path = directory / ('.incoming-' + uuid.uuid4().hex + '.zip')
+            try:
                 count, checksum = 0, hashlib.sha256()
                 with github.asset(item) as src, path.open('xb') as dst:
                     for chunk in iter(lambda: src.read(1024 * 1024), b''):
@@ -181,6 +183,8 @@ def mirror(github, directory):
                 if count != package['size'] or checksum.hexdigest() != package['sha256']:
                     raise UpdateError('Le paquet téléchargé est incomplet ou corrompu.')
                 os.replace(path, destination)
+            finally:
+                path.unlink(missing_ok=True)
         # Le pointeur n'est publié qu'après le paquet intégralement vérifié.
         atomic_json(previous_path, manifest)
         return manifest['version']

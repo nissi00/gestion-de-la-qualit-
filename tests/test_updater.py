@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -320,7 +321,8 @@ ConvertTo-Json -Compress -InputObject @($acl.Access | ForEach-Object {
 })
 """
         command = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
-        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', command],
+        shell = shutil.which('pwsh') or 'powershell.exe'
+        result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-EncodedCommand', command],
                                 text=True, env=environment, capture_output=True,
                                 timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

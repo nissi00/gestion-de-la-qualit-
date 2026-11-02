@@ -44,7 +44,11 @@ class Fixture(unittest.TestCase):
         package = self.feed / ('TechProcess-client-' + version + '.zip')
         with zipfile.ZipFile(package, 'w', zipfile.ZIP_DEFLATED) as archive:
             for name, data in (entries or [('TechProcess.exe', executable), ('_internal/runtime.dll', b'runtime')]):
-                archive.writestr(name, data)
+                # ZipInfo normalizes backslashes on Windows; keep the raw name
+                # so malformed archives exercise the same validation on every OS.
+                member = zipfile.ZipInfo('placeholder')
+                member.filename = name
+                archive.writestr(member, data)
         manifest = dict(format=1, app='tech-process', version=version,
                         launcher_protocol=1, data_schema=1,
                         entry_sha256=hashlib.sha256(executable).hexdigest(),

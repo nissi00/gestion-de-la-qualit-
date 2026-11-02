@@ -1,5 +1,6 @@
 """Vérifications du flux de mise à jour sans réseau et sans données réelles."""
 import argparse
+import base64
 import copy
 import ctypes
 import hashlib
@@ -318,9 +319,11 @@ ConvertTo-Json -Compress -InputObject @($acl.Access | ForEach-Object {
     }
 })
 """
-        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+        command = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', command],
                                 text=True, env=environment, capture_output=True,
-                                check=True, timeout=20)
+                                timeout=20)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         access = json.loads(result.stdout)
         readers = [ace for ace in access if ace['sid'] == 'S-1-5-11' and ace['type'] == 'Allow']
         self.assertTrue(any(ace['inherited'] and ace['rights'] & 1 for ace in readers), access)

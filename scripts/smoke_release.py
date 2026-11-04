@@ -84,6 +84,24 @@ def main():
         publisher = initial / 'administration' / 'TechProcessPublication.exe'
         pub_result = root / 'publisher-check.json'
         run_checked([publisher, '--self-test', pub_result], pub_result)
+        server_dir = root / 'server'
+        with zipfile.ZipFile(output / f'TechProcess-Serveur-{version}.zip') as archive:
+            archive.extractall(server_dir)
+        server = server_dir / 'TechProcessServeur.exe'
+        server_data = root / 'server-mail-status-data'
+        server_result = root / 'server-check.json'
+        assert run_checked([server, '--check-installation', server_result, '--data-dir', server_data], server_result) == {
+            'ok': True, 'version': version, 'data_schema': 1}
+        env = os.environ.copy()
+        env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+        status = subprocess.run([str(server), '--mail-status', '--data-dir', str(server_data)],
+                                timeout=100, env=env, capture_output=True)
+        if status.returncode:
+            raise RuntimeError('Le contrôle du mode mail du serveur compilé a échoué.')
+        mail = json.loads(status.stdout)
+        assert mail['mode'] == 'simulation' and mail['ready'] is True and not mail.get('error')
+        assert not {'secret', 'secret_file', 'client_secret', 'access_token', 'refresh_token', 'password'} & mail.keys()
+        assert not list(server_data.rglob('*.sqlite3')), 'Le contrôle mail ne doit pas créer de base de données.'
         cache = root / 'cache'
         first = root / 'first.json'
         command = [launcher, '--headless', '--install-only', '--feed', initial / 'updates', '--cache', cache]
@@ -94,7 +112,7 @@ def main():
         assert again['directory'] == installed['directory'] and not again['warning']
         check_gui(Path(installed['directory']) / 'TechProcess.exe', root / 'demo-data')
         assert (root / 'demo-data' / 'tech_process.sqlite3').is_file()
-    print('Exécutables vérifiés : client, lanceur, publication Windows, installation et démarrage GUI.')
+    print('Exécutables vérifiés : client, serveur et mode mail, lanceur, publication Windows, installation et démarrage GUI.')
 
 
 if __name__ == '__main__':

@@ -11,6 +11,7 @@ from pathlib import Path
 from core import Store,Error
 from transport import Server,Client
 from version import APP_VERSION, DATA_SCHEMA
+from mailer import configure, load_config, send_test, MailError
 
 
 def main():
@@ -25,6 +26,10 @@ def main():
     p.add_argument('--cert')
     p.add_argument('--key')
     p.add_argument('--init-admin',action='store_true')
+    mail_commands=p.add_mutually_exclusive_group()
+    mail_commands.add_argument('--configure-mail',action='store_true',help='Configurer Microsoft 365 localement, sans envoyer')
+    mail_commands.add_argument('--test-mail',action='store_true',help='Envoyer un contrôle après confirmation locale')
+    mail_commands.add_argument('--mail-status',action='store_true',help='Afficher le mode mail, sans secret')
     p.add_argument('--check-installation', type=Path, help='Contrôle interne sans ouverture de données')
     p.add_argument('--version', action='version', version=APP_VERSION)
     args=p.parse_args()
@@ -40,14 +45,22 @@ def main():
         args.check_installation.parent.mkdir(parents=True, exist_ok=True)
         args.check_installation.write_text(json.dumps(result), encoding='utf-8')
         return code
+    mail_command=args.configure_mail or args.test_mail or args.mail_status
+    if mail_command and (args.server or args.demo or args.serve or args.init_admin):
+        p.error('Les commandes mail sont des commandes locales séparées de --serve et --demo.')
     if args.server and (args.serve or args.demo or args.init_admin):
         p.error('--server est incompatible avec --serve, --demo et --init-admin.')
     root=Path(os.environ.get('LOCALAPPDATA',Path.home()/'.local'/'share'))/'TechProcess'
-    directory=args.data_dir or root/('serveur' if args.serve else 'demonstration')
+    directory=args.data_dir or root/('serveur' if args.serve or mail_command else 'demonstration')
     directory.mkdir(parents=True,exist_ok=True)
     logging.basicConfig(level=logging.INFO,handlers=[RotatingFileHandler(directory/'tech_process.log',maxBytes=1000000,backupCount=3,encoding='utf-8')])
     service=None
     try:
+        if mail_command:
+            if args.configure_mail:configure(directory)
+            elif args.test_mail:send_test(load_config(directory))
+            else:print(json.dumps(load_config(directory).public(),ensure_ascii=False,indent=2))
+            return 0
         if args.serve:
             if args.host not in ('127.0.0.1','localhost') and not (args.cert and args.key):
                 p.error('Certificat et clé TLS requis pour une écoute sur le réseau interne.')
@@ -62,13 +75,13 @@ def main():
             with store.connect() as c:
                 if not c.execute('SELECT 1 FROM users LIMIT 1').fetchone():
                     raise Error('Initialisez le premier compte avec --init-admin.')
-            service=Server((args.host,args.port),store)
+            service=Server((args.host,args.port),store,load_config(directory) if not args.demo else None)
             if args.cert and args.key:
                 context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 context.minimum_version=ssl.TLSVersion.TLSv1_2
                 context.load_cert_chain(args.cert,args.key)
                 service.socket=context.wrap_socket(service.socket,server_side=True)
-            print(f'Tech Process : service actif sur le port {service.server_port}. Rappels en simulation.')
+            print(f'Tech Process : service actif sur le port {service.server_port}. Mode mail : {service.reminders.config.mode}.')
             try:
                 service.serve_forever(poll_interval=0.25)
             except KeyboardInterrupt:
@@ -98,7 +111,7 @@ def main():
             service.shutdown()
             service.server_close()
         return result
-    except (Error,OSError) as exc:
+    except (Error,OSError,ValueError,MailError) as exc:
         print('Tech Process : '+str(exc),file=sys.stderr)
         if service:
             service.server_close()

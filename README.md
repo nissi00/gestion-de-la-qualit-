@@ -54,6 +54,8 @@ Voir [GUIDE_TECHNIQUE.md](GUIDE_TECHNIQUE.md) pour HTTPS, l'initialisation du pr
 
 Pour les rappels depuis la boîte professionnelle choisie, suivre [MAIL_MICROSOFT365.md](MAIL_MICROSOFT365.md) : autorisation Exchange limitée à l'expéditeur, configuration locale du serveur, essai sur une seule adresse puis activation. Aucun envoi réel n'est activé dans l'entreprise par la publication du code.
 
+Alternative testée sur Tech_11 : [Outlook classique](MAIL_OUTLOOK.md), avec un agent dans la session Windows connectée et le compte Outlook existant. Le paquet serveur contient `TechProcessOutlook.exe`. Ce mode conserve la simulation par défaut et une phase de test vers une seule adresse.
+
 ## Tests
 
 ```bash

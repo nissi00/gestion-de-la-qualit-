@@ -57,7 +57,8 @@ class MainWindow(QMainWindow):
         self.login_button.setText(u['name'] if u else 'Se connecter');self.login_button.setEnabled(not bool(u))
         self.logout_button.setVisible(bool(u));self.nav_admin.setVisible(bool(u and u['admin']))
 
-    def update_mail_banner(self,mode):
+    def update_mail_banner(self,mode,provider='graph'):
+        self.mail_provider=provider
         self.mail_mode='simulation' if self.demo else mode if mode in ('simulation','test','live','error') else 'error'
         self.mail_caption={
             'simulation':'Rappels en simulation · Aucun mail envoyé.',
@@ -65,6 +66,8 @@ class MainWindow(QMainWindow):
             'live':'Rappels actifs · Envois aux personnes affectées aux tâches.',
             'error':'Rappels mail indisponibles · Un administrateur doit vérifier la configuration.'
         }[self.mail_mode]
+        if provider=='outlook' and self.mail_mode in ('test','live'):
+            self.mail_caption+=' Via Outlook classique · Session Windows de l’agent requise.'
         self.mail_banner.setText('DONNÉES FICTIVES · Modifications conservées sur ce PC · Aucun mail envoyé.' if self.demo else self.mail_caption)
         self.statusBar().showMessage(('Démonstration locale · ' if self.demo else '')+self.mail_caption)
 
@@ -72,7 +75,7 @@ class MainWindow(QMainWindow):
         if self.demo:self.update_mail_banner('simulation');return
         try:health=self.api.request('/health')
         except Error:self.update_mail_banner('error');return
-        self.update_mail_banner(health.get('mail_mode','simulation'))
+        self.update_mail_banner(health.get('mail_mode','simulation'),health.get('mail_provider','graph'))
 
     def authenticated(self):
         if self.api.token:return True
@@ -298,7 +301,7 @@ class MainWindow(QMainWindow):
         if not self.authenticated():return
         self.refresh_mail_status();data=self.api.request('/admin');layout=self.page('admin')
         mail=data.get('mail',{});deliveries=data.get('deliveries',[]);simulations=data.get('reminders',[])
-        self.update_mail_banner(mail.get('mode',self.mail_mode))
+        self.update_mail_banner(mail.get('mode',self.mail_mode),mail.get('provider','graph'))
         self.heading(layout,'Administration','Comptes et suivi de l’application','L’administrateur peut accéder à tous les espaces. Les actions sont journalisées.',[button('Actualiser',self.action(self.administration)),button('+ Créer un compte',self.action(self.new_user),True)])
         self.metrics(layout,[(len(data['users']),'comptes','Utilisateurs de cette installation'),(len(self.cards),'espaces','Projets et processus'),(len(deliveries),'livraisons affichées','200 dernières au maximum')])
         tabs=QTabWidget();accounts=QWidget();al=QVBoxLayout(accounts);al.setContentsMargins(16,16,16,16);ar=QHBoxLayout()
@@ -314,13 +317,16 @@ class MainWindow(QMainWindow):
         row.addWidget(button('Vérifier les rappels maintenant',self.action(self.simulate),True));rl.addLayout(row)
         if not self.demo:
             rl.addWidget(label('Expéditeur : '+(mail.get('sender') or 'Non configuré')+'\nDestinataire de test : '+(mail.get('test_recipient') or 'Non configuré'),'subtitle',True))
+            if mail.get('provider')=='outlook':
+                seen=moment(mail['agent_last_seen']) if mail.get('agent_last_seen') else 'Aucune connexion depuis le démarrage du serveur'
+                rl.addWidget(label('Agent Outlook · Dernier contact : '+seen,'subtitle',True))
             if mail.get('error'):rl.addWidget(label('Configuration mail : '+str(mail['error']),'error',True))
             elif self.mail_mode in ('test','live') and not mail.get('ready',False):
                 rl.addWidget(label('Configuration mail non prête. Vérifiez la configuration sur le serveur.','error',True))
         dt=table(['Date','Destinataire','Objet','État','Tentatives','Dernière erreur'],[(moment(d['created']),d['recipient'],d['subject'],d['status'],d.get('attempts',0),d.get('error') or '') for d in deliveries])
         for i,d in enumerate(deliveries):dt.item(i,2).setToolTip(d.get('body',''))
         rl.addWidget(dt,1)
-        delivery_note='En simulation, la vérification crée uniquement des entrées dans l’historique des simulations. Aucun mail envoyé.' if self.mail_mode=='simulation' else 'La vérification ajoute les rappels à la file ; le service traite ensuite les envois chaque minute. « Accepté par Microsoft » confirme la prise en charge, pas la réception dans la boîte mail.'
+        delivery_note='En simulation, la vérification crée uniquement des entrées dans l’historique des simulations. Aucun mail envoyé.' if self.mail_mode=='simulation' else 'La vérification ajoute les rappels à la file. « Remis à Outlook » ou « Accepté par Microsoft » confirme la prise en charge, pas la réception dans la boîte mail.'
         rl.addWidget(label(delivery_note,'subtitle',True))
         tabs.addTab(reminder,'Rappels et livraisons')
         history=QWidget();hl=QVBoxLayout(history);hl.setContentsMargins(16,16,16,16)
@@ -329,7 +335,7 @@ class MainWindow(QMainWindow):
         for i,r in enumerate(simulations):rt.item(i,2).setToolTip(r['body'])
         hl.addWidget(rt,1);tabs.addTab(history,'Simulations historiques')
         tabs.addTab(table(['Date','Auteur','Action'],[(moment(a['created']),a['author'],a['action']) for a in data['audit']]),'Journal des actions');layout.addWidget(tabs,1)
-        layout.addWidget(label('La configuration Microsoft 365, l’envoi d’un message de test et l’activation des envois se font sur le serveur avec l’outil en ligne de commande.','subtitle',True))
+        layout.addWidget(label('La configuration Microsoft 365 ou Outlook et l’activation des envois se font sur la machine serveur avec l’outil en ligne de commande.','subtitle',True))
 
     def edit_user_email(self,users):
         if not self.api.user or not self.api.user['admin']:raise Error('Accès réservé aux administrateurs.',403)

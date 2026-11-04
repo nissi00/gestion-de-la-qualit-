@@ -11,6 +11,7 @@ import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from mailer import email as validate_email
 
 
 class Error(Exception):
@@ -53,6 +54,7 @@ class Store:
         self.db = self.root / 'tech_process.sqlite3'
         self.sessions, self.failures = {}, {}
         self.lock = threading.Lock()
+        self.reminder_service = None
         with self.connect() as c:
             c.execute('PRAGMA journal_mode=WAL')
             c.executescript('''
@@ -228,6 +230,22 @@ class Store:
             self.audit(c,u['id'],None,'Création du compte '+username)
             return {'id':uid}
 
+    def update_email(self,token,uid,data):
+        with self.connect() as c:
+            u=self.user(c,token)
+            if not u['admin']:
+                raise Error('Réservé à l’administration.',403)
+            try:
+                address=validate_email(text(data,'email',254))
+            except ValueError:
+                raise Error('Adresse mail invalide.')
+            account=c.execute('SELECT username FROM users WHERE id=?',(uid,)).fetchone()
+            if not account:
+                raise Error('Compte introuvable.',404)
+            c.execute('UPDATE users SET email=? WHERE id=?',(address,uid))
+            self.audit(c,u['id'],None,'Modification de l’adresse mail du compte '+account['username'])
+            return {'ok':True}
+
     def create_process(self,token,data):
         with self.connect() as c:
             u=self.user(c,token)
@@ -390,6 +408,11 @@ class Store:
             return {'user':u,'tasks':tasks}
 
     def reminders(self,token=None):
+        if self.reminder_service:
+            return self.reminder_service.generate(token)
+        return self.simulate_reminders(token)
+
+    def simulate_reminders(self,token=None):
         count=0
         today=date.today()
         with self.connect() as c:
@@ -412,5 +435,7 @@ class Store:
             if not self.user(c,token)['admin']:
                 raise Error('Réservé à l’administration.',403)
             return {'users':[dict(r) for r in c.execute('SELECT id,username,name,email,admin FROM users ORDER BY id')],
+                    'mail':self.reminder_service.summary() if self.reminder_service else {'mode':'simulation','ready':True,'sender':'','test_recipient':'','error':''},
+                    'deliveries':self.reminder_service.deliveries() if self.reminder_service else [],
                     'reminders':[dict(r) for r in c.execute('SELECT * FROM reminders ORDER BY id DESC LIMIT 200')],
                     'audit':[dict(r) for r in c.execute("SELECT a.action,a.created,COALESCE(u.name,'Système') AS author FROM audit a LEFT JOIN users u ON u.id=a.uid ORDER BY a.id DESC LIMIT 200")]}

@@ -14,7 +14,7 @@ python -m pip install -r requirements.txt
 python app.py --demo
 ```
 
-Les sources `app.py`, `core.py`, `transport.py`, `widgets.py`, `ui.py`, `version.py` doivent rester ensemble. Le service seul utilise la bibliothèque standard et ne charge pas Qt.
+Les sources `app.py`, `core.py`, `transport.py`, `mailer.py`, `reminder_service.py`, `widgets.py`, `ui.py`, `version.py` doivent rester ensemble. Le service seul utilise la bibliothèque standard et ne charge pas Qt.
 
 ## Architecture et réseau interne
 
@@ -40,7 +40,7 @@ Connexion d'un poste (adresse fictive à adapter) :
 python app.py --server "https://processus-interne:8765" --ca-file "C:\Certificats\autorite-interne.crt"
 ```
 
-`--ca-file` est facultatif si la chaîne du certificat est déjà reconnue par le contexte TLS Python du poste. Aucune option ne désactive la validation des certificats. Aucun identifiant ni jeton n'est enregistré sur disque. Un raccourci peut contenir l'adresse et le chemin du certificat. Les nouveaux comptes et espaces se créent dans l'interface après connexion en administrateur.
+`--ca-file` est facultatif si la chaîne du certificat est déjà reconnue par le contexte TLS Python du poste. Aucune option ne désactive la validation des certificats. Aucun identifiant de session utilisateur ni jeton de connexion Tech Process n'est enregistré sur disque. Un raccourci peut contenir l'adresse et le chemin du certificat. Les nouveaux comptes et espaces se créent dans l'interface après connexion en administrateur.
 
 ## Exécutables Windows
 
@@ -55,6 +55,26 @@ Le circuit automatique construit également `TechProcessDemarrer.exe` et l'outil
 
 Les exécutables distribués par ce circuit ne sont pas présentés comme signés numériquement. Les empreintes SHA-256 ne remplacent pas une signature d'éditeur. Le partage doit être en lecture/exécution pour les collaborateurs et en écriture uniquement pour le compte de publication. Voir [les contrôles et prérequis de déploiement](UPDATE_AUTOMATIQUE.md).
 
+## Rappels Microsoft 365
+
+La simulation reste le mode par défaut, et la démonstration ne doit jamais envoyer de mail réel. Le service central peut être configuré pour envoyer les rappels depuis la boîte professionnelle personnelle choisie, sans Outlook ouvert sur un poste. L'autorisation Exchange `Application Mail.Send` doit être limitée à cette boîte par Application RBAC ; ne pas lui ajouter un consentement Entra plus large.
+
+Sur le serveur Windows, avec le service arrêté :
+
+```powershell
+.\TechProcessServeur.exe --configure-mail --data-dir "C:\TechProcessData"
+.\TechProcessServeur.exe --mail-status --data-dir "C:\TechProcessData"
+.\TechProcessServeur.exe --test-mail --data-dir "C:\TechProcessData"
+```
+
+`--test-mail` exige la confirmation locale `ENVOYER` et réalise un envoi réel vers `test_recipient` en mode `test`, ou vers l'expéditeur en mode `live` ; la commande est refusée en simulation. Le secret d'application est saisi masqué, protégé par DPAPI machine et par des ACL locales, sous `mail-private/mail-secret-UUID.bin`. La configuration `mail-config.json` et le dossier `mail-private` restent exclusivement sur la machine du service. Ne pas les publier, les distribuer aux clients ou les inclure dans un ZIP de sauvegarde. Le serveur requiert une sortie HTTPS vers Microsoft 365 et doit rester actif pour les relances.
+
+La procédure d'autorisation, les modes `simulation` / `test` / `live`, le contrôle de réception et le renouvellement du secret figurent dans [MAIL_MICROSOFT365.md](MAIL_MICROSOFT365.md). Aucun tenant ou expéditeur réel n'est activé par les tests du code.
+
+## Mise à jour manuelle du serveur
+
+Les clients passent par le lanceur automatique. Le serveur se met à jour séparément : arrêter le service et sa tâche de relance, sauvegarder base et documents, extraire un paquet serveur complet dans un nouveau dossier, adapter la cible de démarrage et redémarrer avec le même `--data-dir`, l'identité et les certificats. Conserver l'ancien dossier pour retour arrière. L'exécutable et `_internal` doivent rester issus du même paquet. Ne pas écraser le dossier des données. Vérifier ensuite connexion client, mode mail et réception de test avant de réactiver les relances réelles. Les étapes figurent dans [le guide mail](MAIL_MICROSOFT365.md#mettre-à-jour-le-service-central).
+
 ## Sauvegarde et restauration
 
 ```bash
@@ -63,7 +83,7 @@ python backup.py --data-dir "C:\TechProcessData" --output "D:\Sauvegardes\tech-p
 
 L'utilitaire utilise l'API de sauvegarde SQLite puis copie les documents référencés par cet instantané. Il refuse d'écraser un fichier existant et s'interrompt en cas de document manquant. Ne pas copier seulement le fichier SQLite principal pendant une écriture en mode WAL. Le ZIP contient les données internes et empreintes des mots de passe : stockage protégé et chiffré selon les règles de l'entreprise.
 
-Pour restaurer : arrêter le service, garder le dossier actuel intact, extraire la sauvegarde dans **un nouveau dossier vide** et relancer avec ce `--data-dir`. Ne pas extraire par-dessus une installation existante et ses WAL/SHM. Tester régulièrement la restauration. Les sessions sont invalidées au redémarrage.
+Pour restaurer : arrêter le service, garder le dossier actuel intact, extraire la sauvegarde dans **un nouveau dossier vide** et relancer avec ce `--data-dir`. Ne pas extraire par-dessus une installation existante et ses WAL/SHM. Tester régulièrement la restauration. Les sessions sont invalidées au redémarrage. La sauvegarde n'inclut ni `mail-config.json` ni le dossier `mail-private` : reconfigurer le mail sur la machine cible après restauration, puis tester avant activation réelle.
 
 ## Contrôles présents et limites
 
@@ -72,7 +92,7 @@ Pour restaurer : arrêter le service, garder le dossier actuel intact, extraire 
 - SQLite avec clés étrangères, WAL, attente de 10 secondes et transactions courtes. Contrôle de version des tâches contre les écrasements concurrents.
 - Pièces jointes : noms de stockage aléatoires, taille 10 Mo, formats restreints ; pas d'antivirus intégré, utiliser celui de l'entreprise.
 - Journal technique tournant de 1 Mo avec trois copies, sans mots de passe ni jetons. Historique métier conservé en base.
-- Rappels exclusivement simulés, dédoublonnés en base ; intégration Microsoft Graph et autorisations de boîte mail non configurées.
+- Rappels dédoublonnés en base ; simulation par défaut, envoi Microsoft Graph possible après configuration et autorisation de la boîte. Une réponse Graph d'acceptation ne prouve pas la livraison au destinataire. Aucun accès Microsoft 365 réel n'est configuré par la construction du logiciel.
 - Requêtes client synchrones, délai maximal 12 secondes : une opération réseau lente peut momentanément immobiliser le pilote.
 - Le lanceur peut conserver une version locale utilisable si le flux de mises à jour est indisponible. Cela ne constitue pas un mode hors connexion des données partagées : le service central reste nécessaire.
 - Le flux automatique n'accepte que le schéma de données compatible (`data_schema: 1`). Pas de migration automatique entre schémas, de désactivation/récupération des comptes ni d'archivage. Sauvegarder avant toute évolution du schéma. Le service central n'est pas remplacé automatiquement par le lanceur.

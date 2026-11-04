@@ -1,0 +1,175 @@
+"""File persistante des rappels ; aucun ancien rappel simulé ne devient un mail."""
+from __future__ import annotations
+import threading
+from datetime import date, datetime
+from core import Error, stamp
+from mailer import MailConfig, GraphMailer, MailError, email, worker_lock
+
+
+PENDING = 'En attente'
+SENDING = 'Envoi en cours'
+ACCEPTED = 'Accepté par Microsoft'
+FAILED = 'Échec'
+UNCERTAIN = 'Incertain'
+CANCELED = 'Annulé'
+
+
+class ReminderService:
+    def __init__(self, store, config=None, mailer=None):
+        self.store, self.config = store, config or MailConfig()
+        self.lock = threading.Lock()
+        self.closed = False
+        if self.config.mode in ('test', 'live'):
+            self.config.validate()
+        self.guard = worker_lock(store.root)
+        self.mailer = mailer or (GraphMailer(self.config) if self.config.mode in ('test', 'live') else None)
+        with store.connect() as c:
+            c.executescript('''CREATE TABLE IF NOT EXISTS mail_outbox(
+              id INTEGER PRIMARY KEY, tid INTEGER NOT NULL REFERENCES tasks(id), uid INTEGER NOT NULL REFERENCES users(id),
+              due TEXT NOT NULL, day TEXT NOT NULL, mode TEXT NOT NULL, sender TEXT NOT NULL,
+              original_recipient TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
+              created TEXT NOT NULL, updated TEXT NOT NULL, dedup TEXT NOT NULL UNIQUE,
+              status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt REAL NOT NULL DEFAULT 0,
+              error TEXT NOT NULL DEFAULT '');
+              CREATE INDEX IF NOT EXISTS mail_outbox_pending ON mail_outbox(status,next_attempt);''')
+            if self.guard:
+                # Le verrou interprocessus prouve qu’aucun autre worker n’utilise cette file.
+                c.execute('UPDATE mail_outbox SET status=?,error=?,updated=? WHERE status=?',
+                          (UNCERTAIN, 'Serveur interrompu pendant l’envoi. Vérifiez les éléments envoyés avant toute action.', stamp(), SENDING))
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            if self.guard:
+                self.guard.close(); self.guard = None
+
+    def summary(self):
+        return self.config.public()
+
+    def deliveries(self):
+        with self.store.connect() as c:
+            return [dict(r) for r in c.execute('SELECT * FROM mail_outbox ORDER BY id DESC LIMIT 200')]
+
+    def generate(self, token=None, now=None):
+        if token is not None:
+            with self.store.connect() as c:
+                if not self.store.user(c, token)['admin']:
+                    raise Error('Réservé à l’administration.', 403)
+        config = self.config
+        if config.mode == 'simulation':
+            return self.store.simulate_reminders(token)
+        if config.mode not in ('test', 'live') or config.error:
+            raise Error(config.error or 'Configuration mail inactive.', 503)
+        now = now or datetime.now().astimezone()
+        today = str(now.date())
+        if now.hour < config.hour:
+            return {'count': 0, 'mode': config.mode}
+        count = 0
+        with self.store.connect() as c:
+            for t in c.execute('''SELECT t.*,u.email,u.name,p.title AS process_title FROM tasks t
+              JOIN users u ON u.id=t.assignee JOIN processes p ON p.id=t.pid
+              WHERE t.status NOT IN ('Terminée','Annulée') AND
+              (u.admin=1 OR p.owner_id=u.id OR EXISTS(SELECT 1 FROM members m WHERE m.pid=t.pid AND m.uid=u.id))''').fetchall():
+                days = (date.fromisoformat(t['end']) - now.date()).days
+                if days > t['reminder_days']:
+                    continue
+                original = t['email'].strip()
+                recipient = config.test_recipient if config.mode == 'test' else original
+                label = 'Retard' if days < 0 else 'Échéance aujourd’hui' if days == 0 else 'Échéance proche'
+                subject = f"{'[TEST] ' if config.mode == 'test' else ''}[Tech Process] {label} — {t['title']}"
+                body = (f"Bonjour {t['name']},\n\nEspace : {t['process_title']}\nTâche : {t['title']}\n"
+                        f"Échéance : {t['end']}\nÉtat : {t['status']} ({t['progress']} %)\n\n"
+                        'Ouvrez Tech Process depuis Toolhub, puis cette tâche pour consulter ses détails et mettre à jour son avancement.\n'
+                        'Ce rappel est automatique ; il cesse lorsque la tâche est terminée ou annulée.')
+                if config.mode == 'test':
+                    body = f'MODE TEST — destinataire prévu : {original}\nAucun envoi à ce responsable.\n\n' + body
+                status, error = PENDING, ''
+                try:
+                    email(original); email(recipient)
+                except ValueError:
+                    status, error = FAILED, 'Adresse du responsable absente ou invalide. Corrigez son compte.'
+                # Une transition simulation->live ne consomme pas la clé des simulations.
+                dedup = f"{config.mode}:{t['id']}:{t['assignee']}:{t['end']}:{today}"
+                cur = c.execute('''INSERT OR IGNORE INTO mail_outbox(tid,uid,due,day,mode,sender,original_recipient,
+                    recipient,subject,body,created,updated,dedup,status,error) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                    (t['id'],t['assignee'],t['end'],today,config.mode,config.sender,original,recipient,subject,body,
+                     stamp(),stamp(),dedup,status,error))
+                count += cur.rowcount
+        return {'count': count, 'mode': config.mode}
+
+    def valid(self, c, row, today):
+        config = self.config
+        t = c.execute('''SELECT t.*,u.email,u.admin,p.owner_id FROM tasks t JOIN users u ON u.id=t.assignee
+                         JOIN processes p ON p.id=t.pid WHERE t.id=?''', (row['tid'],)).fetchone()
+        if (not t or row['day'] != today or row['mode'] != config.mode or row['sender'] != config.sender
+                or t['status'] in ('Terminée', 'Annulée') or t['assignee'] != row['uid'] or t['end'] != row['due']
+                or t['email'].strip() != row['original_recipient']
+                or (date.fromisoformat(t['end']) - date.fromisoformat(today)).days > t['reminder_days']):
+            return False
+        if not (t['admin'] or t['owner_id'] == t['assignee'] or c.execute(
+                'SELECT 1 FROM members WHERE pid=? AND uid=?', (t['pid'], t['assignee'])).fetchone()):
+            return False
+        return row['recipient'] == (config.test_recipient if config.mode == 'test' else t['email'].strip())
+
+    def dispatch(self, now=None, stopping=None):
+        if self.config.mode not in ('test', 'live') or self.closed:
+            return
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            supplied_now = now
+            now = now or datetime.now().astimezone()
+            today, epoch = str(now.date()), now.timestamp()
+            if now.hour < self.config.hour:
+                return
+            for _ in range(20):
+                if self.closed or (stopping is not None and stopping.is_set()):
+                    break
+                if supplied_now is None:
+                    now = datetime.now().astimezone()
+                    today, epoch = str(now.date()), now.timestamp()
+                    if now.hour < self.config.hour:
+                        break
+                with self.store.connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    # Annuler les anciens jours/modes et toute tâche devenue sans objet.
+                    for row in c.execute('SELECT * FROM mail_outbox WHERE status=?', (PENDING,)).fetchall():
+                        if not self.valid(c, row, today):
+                            c.execute('UPDATE mail_outbox SET status=?,updated=?,error=? WHERE id=?',
+                                      (CANCELED,stamp(),'Rappel devenu sans objet (tâche, date, responsable ou mode modifié).',row['id']))
+                    row = c.execute('SELECT * FROM mail_outbox WHERE status=? AND next_attempt<=? ORDER BY id LIMIT 1',
+                                    (PENDING,epoch)).fetchone()
+                    if row is None:
+                        break
+                    c.execute('UPDATE mail_outbox SET status=?,attempts=attempts+1,updated=? WHERE id=?',
+                              (SENDING,stamp(),row['id']))
+                # Le claim est durable AVANT le POST. Aucun verrou SQLite pendant le réseau.
+                status, error, next_attempt = ACCEPTED, '', 0
+                try:
+                    # Revalider après le claim au plus près de l’envoi.
+                    with self.store.connect() as c:
+                        valid = self.valid(c, row, today)
+                    if not valid:
+                        status, error = CANCELED, 'La tâche a changé avant l’envoi.'
+                    else:
+                        self.mailer.send(row['recipient'], row['subject'], row['body'])
+                except MailError as exc:
+                    error = str(exc)
+                    if exc.kind == 'uncertain':
+                        status = UNCERTAIN
+                    elif exc.kind == 'retry' and row['attempts'] + 1 < 3:
+                        status, next_attempt = PENDING, epoch + exc.delay
+                    else:
+                        status = FAILED
+                except Exception:
+                    # Un crash inattendu du client d’envoi ne prouve pas l’absence d’acceptation.
+                    status, error = UNCERTAIN, 'Erreur pendant l’envoi. Vérifiez les éléments envoyés ; aucune répétition automatique.'
+                with self.store.connect() as c:
+                    c.execute('UPDATE mail_outbox SET status=?,error=?,next_attempt=?,updated=? WHERE id=?',
+                              (status,error,next_attempt,stamp(),row['id']))
+        finally:
+            self.lock.release()
+
+    def tick(self, stopping=None):
+        self.generate()
+        self.dispatch(stopping=stopping)

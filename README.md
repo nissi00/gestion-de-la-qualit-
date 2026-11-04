@@ -2,7 +2,7 @@
 
 Application de bureau interne de gestion de projets et de processus qualité pour **Tech Systèmes**, développée avec Python, PySide6 et SQLite.
 
-**Série pilote : 0.2.x, avec lanceur de mises à jour automatiques. Les rappels sont simulés : aucun mail Outlook n'est envoyé.**
+**Série pilote : 0.2.x, avec lanceur de mises à jour automatiques. Les rappels restent simulés par défaut ; l'envoi Microsoft 365 nécessite une configuration du serveur et l'autorisation de l'informatique.**
 
 ## Fonctionnalités
 
@@ -11,7 +11,7 @@ Application de bureau interne de gestion de projets et de processus qualité pou
 - Session conservée jusqu'à la fermeture complète de l'application ou la déconnexion, avec une limite technique de 12 heures.
 - Planning Gantt natif avec tâches, responsables, dates, statuts, avancement et dépendances fin-début.
 - Documents par tâche, indicateurs de pièces attendues, commentaires et historique des actions.
-- Tableau de bord personnel, administration et simulation des rappels dédoublonnés.
+- Tableau de bord personnel, administration et rappels dédoublonnés, en simulation ou par mail Microsoft 365 après configuration.
 - Service central interne et utilitaire de sauvegarde SQLite avec documents.
 - Construction Windows automatisée, publication des versions et lanceur qui installe une version vérifiée avant ouverture.
 
@@ -52,6 +52,8 @@ Les clients de bureau communiquent avec un service central interne. SQLite et le
 
 Voir [GUIDE_TECHNIQUE.md](GUIDE_TECHNIQUE.md) pour HTTPS, l'initialisation du premier compte, les clients, les sauvegardes et la restauration, et [UPDATE_AUTOMATIQUE.md](UPDATE_AUTOMATIQUE.md) pour la distribution automatique des versions. Le partage réel, la machine de publication, le déploiement sur TECH26 et la cible Toolhub restent à configurer avec l'informatique. Le lanceur ne met pas à jour le service central ni son schéma de données.
 
+Pour les rappels depuis la boîte professionnelle choisie, suivre [MAIL_MICROSOFT365.md](MAIL_MICROSOFT365.md) : autorisation Exchange limitée à l'expéditeur, configuration locale du serveur, essai sur une seule adresse puis activation. Aucun envoi réel n'est activé dans l'entreprise par la publication du code.
+
 ## Tests
 
 ```bash
@@ -67,8 +69,9 @@ La suite métier/transport couvre les droits, sessions, documents, dépendances,
 - [Notice utilisateur](LIRE_MOI.txt)
 - [Guide technique](GUIDE_TECHNIQUE.md)
 - [Mises à jour automatiques](UPDATE_AUTOMATIQUE.md)
+- [Rappels Microsoft 365](MAIL_MICROSOFT365.md)
 - [Validation](VALIDATION.txt)
 - [Aperçus de l'interface](apercus/)
 
-La version actuelle ne comprend pas l'envoi réel de mails, la connexion Microsoft, les migrations automatiques de la base, le glisser-déposer des tâches, ni le workflow de versions et d'approbation des procédures. Les mises à jour automatiques des clients sont limitées au schéma de données compatible ; le processus de publication doit être configuré et validé dans l'entreprise. Les dépendances ne recalculent pas automatiquement les dates. Sauvegarder la base et les documents avant une mise à jour du service central ou une migration.
+La connexion des utilisateurs à l'application reste interne à Tech Process ; l'intégration Microsoft 365 concerne l'envoi des mails par le serveur. La version actuelle ne comprend pas les migrations automatiques de la base, le glisser-déposer des tâches, ni le workflow de versions et d'approbation des procédures. Les mises à jour automatiques des clients sont limitées au schéma de données compatible ; le processus de publication doit être configuré et validé dans l'entreprise. Les dépendances ne recalculent pas automatiquement les dates. Sauvegarder la base et les documents avant une mise à jour du service central ou une migration.
 

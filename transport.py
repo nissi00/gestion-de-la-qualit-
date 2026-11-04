@@ -8,30 +8,39 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPSHandler, ProxyHandler
 from core import Error
+from reminder_service import ReminderService
 from version import APP_VERSION, DATA_SCHEMA, SERVER_API
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads=True
     allow_reuse_address=True
-    def __init__(self,address,store):
+    def __init__(self,address,store,mail_config=None):
         self.store=store
         self.stopping=threading.Event()
         super().__init__(address,Handler)
+        try:
+            self.reminders=ReminderService(store,mail_config)
+            store.reminder_service=self.reminders
+        except Exception:
+            super().server_close()
+            raise
         self.worker=threading.Thread(target=self.schedule,daemon=True)
         self.worker.start()
 
     def schedule(self):
         while not self.stopping.is_set():
             try:
-                self.store.reminders()
+                self.reminders.tick(self.stopping)
             except Exception:
-                logging.exception('Simulation des rappels interrompue')
+                logging.exception('Traitement des rappels interrompu')
             self.stopping.wait(60)
 
     def server_close(self):
         self.stopping.set()
-        self.worker.join(timeout=2)
+        self.worker.join(timeout=30)
+        if not self.worker.is_alive():
+            self.reminders.close()
         super().server_close()
 
 
@@ -77,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
             s=self.server.store
             path=self.path
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':'simulation','data_schema':DATA_SCHEMA,'api_version':SERVER_API}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'data_schema':DATA_SCHEMA,'api_version':SERVER_API}
             elif method=='GET' and path=='/cards':
                 result=s.cards()
             elif method=='POST' and path=='/login':
@@ -90,6 +99,8 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.dashboard(token)
             elif path=='/users':
                 result=s.directory(token) if method=='GET' else s.create_user(token,data)
+            elif method=='POST' and (m:=re.fullmatch(r'/users/(\d+)/email',path)):
+                result=s.update_email(token,int(m[1]),data)
             elif method=='GET' and path=='/admin':
                 result=s.admin(token)
             elif method=='POST' and path=='/reminders':

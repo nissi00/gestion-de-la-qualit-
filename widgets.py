@@ -1,8 +1,8 @@
 from datetime import date,timedelta
-from PySide6.QtCore import Qt,QRectF,QPointF,Signal,QDate
+from PySide6.QtCore import Qt,QRectF,QPointF,Signal,QDate,QTimer
 from PySide6.QtGui import QColor,QPainter,QPainterPath,QPen,QFont
 from PySide6.QtWidgets import (QWidget,QLabel,QPushButton,QFrame,QTableWidget,QTableWidgetItem,QHeaderView,
-    QAbstractItemView,QDialog,QVBoxLayout,QFormLayout,QDialogButtonBox,QLineEdit,QTextEdit,QComboBox,QCheckBox,QSpinBox,QDateEdit)
+    QAbstractItemView,QDialog,QVBoxLayout,QFormLayout,QDialogButtonBox,QLineEdit,QTextEdit,QComboBox,QCheckBox,QSpinBox,QDateEdit,QToolButton,QMessageBox,QListWidget)
 from core import Error
 
 STYLE='''
@@ -94,6 +94,24 @@ def table(headers,rows):
     return w
 
 
+class PasswordField(QLineEdit):
+    """Affichage à la demande, uniquement du mot de passe en cours de saisie."""
+    def __init__(self,parent=None):
+        super().__init__(parent);self.setEchoMode(QLineEdit.Password);self.setTextMargins(0,0,34,0)
+        self.eye=QToolButton(self);self.eye.setText('👁');self.eye.setCheckable(True);self.eye.setCursor(Qt.PointingHandCursor)
+        self.eye.setStyleSheet('QToolButton {border:none;background:transparent;padding:0;font-size:17px;}')
+        self.eye.setToolTip('Afficher le mot de passe');self.eye.setAccessibleName('Afficher le mot de passe')
+        self.eye.toggled.connect(self.reveal)
+
+    def reveal(self,visible):
+        self.setEchoMode(QLineEdit.Normal if visible else QLineEdit.Password)
+        self.eye.setToolTip('Masquer le mot de passe' if visible else 'Afficher le mot de passe')
+        self.eye.setAccessibleName(self.eye.toolTip())
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event);self.eye.setGeometry(self.width()-34,2,30,max(22,self.height()-4))
+
+
 class Form(QDialog):
     def __init__(self,title,subtitle='',parent=None):
         super().__init__(parent);self.setWindowTitle(title+' — Tech Process');self.setMinimumWidth(530)
@@ -106,6 +124,39 @@ class Form(QDialog):
         self.buttons.button(QDialogButtonBox.Save).setText('Enregistrer');self.buttons.button(QDialogButtonBox.Save).setObjectName('primary')
         self.buttons.button(QDialogButtonBox.Cancel).setText('Annuler')
         self.buttons.accepted.connect(lambda:self.save());self.buttons.rejected.connect(self.reject);self.layout.addWidget(self.buttons)
+        self._baseline=None
+
+    def form_state(self):
+        values=[]
+        for w in self.findChildren(QWidget):
+            if isinstance(w,QLineEdit):values.append((id(w),w.text()))
+            elif isinstance(w,QTextEdit):values.append((id(w),w.toPlainText()))
+            elif isinstance(w,QComboBox):values.append((id(w),w.currentIndex()))
+            elif isinstance(w,QCheckBox):values.append((id(w),w.isChecked()))
+            elif isinstance(w,QSpinBox):values.append((id(w),w.value()))
+            elif isinstance(w,QDateEdit):values.append((id(w),w.date().toString('yyyy-MM-dd')))
+            elif isinstance(w,QListWidget):values.append((id(w),tuple(w.item(i).checkState() for i in range(w.count()))))
+        return values
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self._baseline is None:self._baseline=self.form_state()
+
+    def reject(self):
+        if self._baseline is not None and self.form_state()!=self._baseline:
+            choice=QMessageBox.question(self,'Modifications non enregistrées','Abandonner les modifications de ce formulaire ?',
+                                       QMessageBox.Discard|QMessageBox.Cancel,QMessageBox.Cancel)
+            if choice!=QMessageBox.Discard:return
+        super().reject()
+
+    def report_error(self,error):
+        self.error.setText(str(error))
+        if error.status not in (401,428):return
+        host=self.parentWidget()
+        while host is not None and not hasattr(host,'form_auth_error'):host=host.parentWidget()
+        if host is not None:
+            QDialog.reject(self)
+            QTimer.singleShot(0,lambda target=host,exc=error:target.form_auth_error(exc))
 
     def save(self):
         pass
@@ -116,11 +167,8 @@ class Login(Form):
         super().__init__('Accéder à mon espace','Connectez-vous avec votre compte personnel. Les droits sont vérifiés pour chaque espace.',parent)
         self.api=api
         self.username=QLineEdit();self.username.setPlaceholderText('Votre identifiant')
-        self.password=QLineEdit();self.password.setEchoMode(QLineEdit.Password)
+        self.password=PasswordField()
         self.form.addRow('Identifiant',self.username);self.form.addRow('Mot de passe',self.password)
-        show=QCheckBox('Afficher le mot de passe')
-        show.toggled.connect(lambda yes:self.password.setEchoMode(QLineEdit.Normal if yes else QLineEdit.Password))
-        self.form.addRow(show)
         self.form.addRow(label('La session reste active jusqu’à la fermeture complète de l’application ou à la déconnexion.','subtitle',True))
         if demo:
             self.form.addRow(label('DÉMONSTRATION\nIdentifiants : admin, alice, bruno ou claire\nMot de passe commun : Demo-2026!','note',True))
@@ -129,8 +177,34 @@ class Login(Form):
 
     def save(self):
         try:
-            self.api.login(self.username.text(),self.password.text());self.password.clear();self.accept()
+            self.api.login(self.username.text(),self.password.text());self.password.clear()
+            if self.api.user.get('must_change_password'):
+                if PasswordChange(self.api,required=True,parent=self).exec()!=QDialog.Accepted:
+                    self.api.logout();self.error.setText('Le mot de passe provisoire doit être remplacé pour continuer.');return
+            self.accept()
         except Error as e:self.error.setText(str(e))
+
+    def reject(self):
+        # Quitter la connexion n’abandonne aucune donnée métier.
+        QDialog.reject(self)
+
+
+class PasswordChange(Form):
+    def __init__(self,api,required=False,parent=None):
+        super().__init__('Changer mon mot de passe','Remplacez votre mot de passe provisoire pour accéder à vos espaces.' if required else 'Choisissez un mot de passe personnel de 12 caractères minimum.',parent)
+        self.api=api
+        self.old,self.password,self.confirmation=PasswordField(),PasswordField(),PasswordField()
+        self.password.setPlaceholderText('12 caractères minimum')
+        for title,w in [('Mot de passe actuel',self.old),('Nouveau mot de passe',self.password),('Confirmation',self.confirmation)]:self.form.addRow(title,w)
+
+    def save(self):
+        if self.password.text()!=self.confirmation.text():self.error.setText('Les mots de passe diffèrent.');return
+        try:
+            result=self.api.request('/change-password',{'old_password':self.old.text(),'password':self.password.text()})
+            self.api.user=result.get('user',dict(self.api.user,must_change_password=0))
+            for w in (self.old,self.password,self.confirmation):w.clear()
+            self.accept()
+        except Error as e:self.report_error(e)
 
 
 class TaskForm(Form):
@@ -140,7 +214,9 @@ class TaskForm(Form):
         self.title=QLineEdit(task['title'] if task else '')
         self.desc=QTextEdit();self.desc.setMaximumHeight(85);self.desc.setPlainText(task['description'] if task else '')
         self.assignee=QComboBox()
-        for u in detail['members']:self.assignee.addItem(u['name'],u['id'])
+        for u in detail['members']:
+            if u.get('active',1) or task and task['assignee']==u['id']:
+                self.assignee.addItem(u['name']+(' · compte désactivé' if not u.get('active',1) else ''),u['id'])
         if task:self.assignee.setCurrentIndex(self.assignee.findData(task['assignee']))
         self.start,self.end=QDateEdit(),QDateEdit()
         for w,key in [(self.start,'start'),(self.end,'end')]:
@@ -152,16 +228,19 @@ class TaskForm(Form):
         self.doc=QCheckBox('Document obligatoire pour terminer la tâche');self.doc.setChecked(bool(task and task['required_doc']))
         self.pred=QComboBox();self.pred.addItem('Aucune',None)
         for t in detail['tasks']:
-            if not task or task['id']!=t['id']:self.pred.addItem(t['title'],t['id'])
+            if not t.get('archived') and (not task or task['id']!=t['id']):self.pred.addItem(t['title'],t['id'])
         if task and task['predecessor']:self.pred.setCurrentIndex(self.pred.findData(task['predecessor']))
         self.reminder=QSpinBox();self.reminder.setRange(0,365);self.reminder.setSuffix(' jour(s) avant');self.reminder.setValue(task['reminder_days'] if task else 3)
-        for title,w in [('Intitulé',self.title),('Consignes',self.desc),('Responsable',self.assignee),('Début',self.start),('Fin',self.end),('Statut',self.status),('Avancement',self.progress),('Document',self.doc),('Tâche préalable',self.pred),('Rappel simulé',self.reminder)]:
+        for title,w in [('Intitulé',self.title),('Consignes',self.desc),('Responsable',self.assignee),('Début',self.start),('Fin',self.end),('Statut',self.status),('Avancement',self.progress),('Document',self.doc),('Tâche préalable',self.pred),('Rappel avant échéance',self.reminder)]:
             self.form.addRow(title,w)
         if not detail['manager']:
             for w in [self.title,self.desc,self.assignee,self.start,self.end,self.doc,self.pred,self.reminder]:w.setEnabled(False)
-        if task and not detail['manager'] and task['assignee']!=api.user['id']:
+        if task and not detail['manager'] and task['assignee']!=(api.user or {}).get('id'):
             self.status.setEnabled(False);self.progress.setEnabled(False);self.buttons.button(QDialogButtonBox.Save).hide()
             self.error.setText('Lecture seule : tâche affectée à un autre collaborateur.')
+        if detail['process'].get('archived') or task and task.get('archived'):
+            for w in [self.title,self.desc,self.assignee,self.start,self.end,self.doc,self.pred,self.reminder,self.status,self.progress]:w.setEnabled(False)
+            self.buttons.button(QDialogButtonBox.Save).hide();self.error.setText('Archive en lecture seule. Restaurez cet élément pour le modifier.')
 
     def save(self):
         try:
@@ -175,7 +254,7 @@ class TaskForm(Form):
             else:
                 data['pid']=self.detail['process']['id'];path='/tasks'
             self.saved_id=self.api.request(path,data)['id'];self.accept()
-        except Error as e:self.error.setText(str(e))
+        except Error as e:self.report_error(e)
 
 
 class Gantt(QWidget):

@@ -97,7 +97,7 @@ Pour restaurer : arrêter le service, garder le dossier actuel intact, extraire 
 - Rappels dédoublonnés en base ; simulation par défaut, envoi Microsoft Graph possible après configuration et autorisation de la boîte. Une réponse Graph d'acceptation ne prouve pas la livraison au destinataire. Aucun accès Microsoft 365 réel n'est configuré par la construction du logiciel.
 - Requêtes client synchrones, délai maximal 12 secondes : une opération réseau lente peut momentanément immobiliser le pilote.
 - Le lanceur peut conserver une version locale utilisable si le flux de mises à jour est indisponible. Cela ne constitue pas un mode hors connexion des données partagées : le service central reste nécessaire.
-- Le flux automatique n'accepte que le schéma de données compatible (`data_schema: 1`). Pas de migration automatique entre schémas, de désactivation/récupération des comptes ni d'archivage. Sauvegarder avant toute évolution du schéma. Le service central n'est pas remplacé automatiquement par le lanceur.
+- Le flux automatique conserve `data_schema: 1`. Les colonnes de gestion des comptes et archives sont ajoutées de façon additive au démarrage ; les clients détectent les fonctionnalités du serveur. Désactivation, réinitialisation, archivage et suppression contrôlée sont décrits dans [GESTION_ET_PLANNING.md](GESTION_ET_PLANNING.md). Sauvegarder avant mise à jour du serveur. Pour un retour arrière, restaurer le couple base/documents et binaires correspondant : un ancien serveur ignore les nouveaux états de sécurité. Le lanceur ne remplace pas le serveur central.
 
 ## Vérifications
 

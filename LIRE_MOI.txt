@@ -125,11 +125,13 @@ Le service central, son redémarrage et les migrations de sa base restent des op
 
 LIMITES DU PILOTE
 
-Pas encore de connexion Microsoft, d'envoi mail réel, de workflow d'approbation des
-procédures, de versions documentaires, de non-conformités, de tâches récurrentes,
-de récupération de mot de passe, de désactivation de compte ni d'archivage/suppression
-d'espaces. Le Gantt s'édite par formulaire, sans glisser-déposer ni recalcul automatique
-des autres dates. Les droits d'un sous-processus sont indépendants du parent.
+L'envoi mail Microsoft 365 ou Outlook classique nécessite une configuration locale.
+La gestion des comptes, réinitialisation, désactivation, archives et suppression
+contrôlée est décrite dans GESTION_ET_PLANNING.md. Le calendrier offre bornes,
+vues Jour/Semaine/Mois et navigation Retour. Pas encore de workflow d'approbation,
+de versions documentaires, de non-conformités, de tâches récurrentes ou sous-tâches.
+Le Gantt s'édite par formulaire, sans glisser-déposer ni recalcul automatique des
+autres dates. Les droits d'un sous-processus sont indépendants du parent.
 Les vues s'actualisent à l'ouverture ou avec « Actualiser ». Pas de mode hors connexion.
 
 Le programme dispose de vérifications métier et de rendu Qt hors écran. Les paquets Windows

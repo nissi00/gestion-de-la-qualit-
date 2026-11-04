@@ -44,7 +44,7 @@ class BusinessTests(unittest.TestCase):
 
     def test_public_cards_only(self):
         cards=self.s.cards();self.assertEqual(len(cards),4)
-        self.assertEqual(set(cards[0]),{'id','title','kind','description','parent_id','owner_name'})
+        self.assertEqual(set(cards[0]),{'id','title','kind','description','parent_id','owner_name','archived'})
         self.error(401,lambda:self.s.detail('',1))
 
     def test_permissions_and_independent_children(self):
@@ -100,7 +100,10 @@ class BusinessTests(unittest.TestCase):
         payload=dict(username='test',name='Test',email='test@example.invalid',password='Mot-de-passe-2026')
         self.error(403,lambda:self.s.create_user(self.alice,payload));uid=self.s.create_user(self.admin,payload)['id'];self.error(400,lambda:self.s.create_user(self.admin,payload))
         pid=self.s.create_process(self.admin,dict(title='Test',kind='Projet',description='Public',owner_id=uid))['id']
-        token=self.s.login(dict(username='test',password=payload['password']))['token'];self.assertTrue(self.s.detail(token,pid)['manager'])
+        token=self.s.login(dict(username='test',password=payload['password']))['token']
+        self.error(428,lambda:self.s.detail(token,pid))
+        self.s.change_password(token,dict(old_password=payload['password'],password='Mot-de-passe-personnel-2026'))
+        self.assertTrue(self.s.detail(token,pid)['manager'])
         self.error(403,lambda:self.s.create_process(self.alice,{}));self.error(403,lambda:self.s.admin(self.alice))
 
     def test_reminder_dedup_and_closed_tasks(self):

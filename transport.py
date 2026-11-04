@@ -6,6 +6,7 @@ import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit, parse_qs
 from urllib.request import Request, build_opener, HTTPSHandler, ProxyHandler
 from core import Error
 from reminder_service import ReminderService
@@ -84,17 +85,24 @@ class Handler(BaseHTTPRequestHandler):
                     raise Error('Requête JSON invalide.')
             token=self.headers.get('Authorization','').removeprefix('Bearer ')
             s=self.server.store
-            path=self.path
+            parsed=urlsplit(self.path)
+            path=parsed.path
+            query=parse_qs(parsed.query,keep_blank_values=True)
+            if query and (method!='GET' or (path!='/cards' and not re.fullmatch(r'/processes/\d+',path)) or set(query)!={'archived'} or query['archived']!=['1']):
+                raise Error('Paramètres de consultation invalides.')
+            archived=query.get('archived')==['1']
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives']}
             elif method=='POST' and path in ('/outlook/claim','/outlook/result'):
                 reminders=self.server.reminders
                 reminders.authorize_outlook(token,self.client_address[0])
                 result=reminders.claim_outlook() if path=='/outlook/claim' else reminders.finish_outlook(data)
             elif method=='GET' and path=='/cards':
-                result=s.cards()
+                result=s.cards(archived,token)
             elif method=='POST' and path=='/login':
                 result=s.login(data,self.client_address[0])
+            elif method=='POST' and path=='/change-password':
+                result=s.change_password(token,data)
             elif method=='POST' and path=='/logout':
                 with s.lock:
                     s.sessions.pop(token,None)
@@ -103,6 +111,12 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.dashboard(token)
             elif path=='/users':
                 result=s.directory(token) if method=='GET' else s.create_user(token,data)
+            elif method=='POST' and (m:=re.fullmatch(r'/users/(\d+)',path)):
+                result=s.save_user(token,int(m[1]),data)
+            elif method=='POST' and (m:=re.fullmatch(r'/users/(\d+)/reset-password',path)):
+                result=s.reset_password(token,int(m[1]),data)
+            elif method=='POST' and (m:=re.fullmatch(r'/users/(\d+)/delete',path)):
+                result=s.delete_user(token,int(m[1]))
             elif method=='POST' and (m:=re.fullmatch(r'/users/(\d+)/email',path)):
                 result=s.update_email(token,int(m[1]),data)
             elif method=='GET' and path=='/admin':
@@ -112,13 +126,23 @@ class Handler(BaseHTTPRequestHandler):
             elif method=='POST' and path=='/processes':
                 result=s.create_process(token,data)
             elif (m:=re.fullmatch(r'/processes/(\d+)',path)) and method=='GET':
-                result=s.detail(token,int(m[1]))
+                result=s.detail(token,int(m[1]),archived)
+            elif (m:=re.fullmatch(r'/processes/(\d+)',path)) and method=='POST':
+                result=s.update_process(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/archive',path)) and method=='POST':
+                result=s.archive_process(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/delete',path)) and method=='POST':
+                result=s.delete_process(token,int(m[1]))
             elif (m:=re.fullmatch(r'/processes/(\d+)/members',path)) and method=='POST':
                 result=s.members(token,int(m[1]),data)
             elif path=='/tasks' and method=='POST':
                 result=s.save_task(token,data)
             elif (m:=re.fullmatch(r'/tasks/(\d+)',path)) and method=='POST':
                 result=s.save_task(token,data,int(m[1]))
+            elif (m:=re.fullmatch(r'/tasks/(\d+)/archive',path)) and method=='POST':
+                result=s.archive_task(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/tasks/(\d+)/delete',path)) and method=='POST':
+                result=s.delete_task(token,int(m[1]))
             elif (m:=re.fullmatch(r'/tasks/(\d+)/documents',path)) and method=='POST':
                 result=s.upload(token,int(m[1]),data)
             elif (m:=re.fullmatch(r'/tasks/(\d+)/comments',path)) and method=='POST':

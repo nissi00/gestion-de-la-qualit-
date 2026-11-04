@@ -2,13 +2,14 @@ import base64
 import tempfile
 from datetime import date,datetime,timedelta
 from pathlib import Path
-from PySide6.QtCore import Qt,QUrl
+from PySide6.QtCore import Qt,QUrl,QTimer
 from PySide6.QtGui import QColor,QDesktopServices
 from PySide6.QtWidgets import (QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QGridLayout,QScrollArea,QSplitter,QTabWidget,
-    QListWidget,QListWidgetItem,QLineEdit,QTextEdit,QComboBox,QCheckBox,QDialog,QMessageBox,QFileDialog,QSizePolicy,QDialogButtonBox)
+    QListWidget,QListWidgetItem,QLineEdit,QTextEdit,QComboBox,QCheckBox,QDialog,QMessageBox,QFileDialog,QSizePolicy,QDialogButtonBox,QTableWidget)
 from core import Error
 from version import APP_VERSION
-from widgets import STYLE,label,button,panel,table,Login,TaskForm,Form,Gantt
+from widgets import STYLE,label,button,panel,table,Login,TaskForm,Form,PasswordField,PasswordChange
+from calendar_view import CalendarPlanner,month_bounds
 
 
 def day(value):return date.fromisoformat(value).strftime('%d/%m/%Y')
@@ -19,6 +20,8 @@ def late(t):return t['end']<str(date.today()) and t['status'] not in ('Terminée
 class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
+        self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
+        self.server_features={'account_management','archives'} if demo else set()
         self.temp=tempfile.TemporaryDirectory(prefix='tech-process-')
         self.setWindowTitle('Tech Process — Tech Systèmes');self.setMinimumSize(1120,700);self.resize(1536,960);self.setStyleSheet(STYLE)
         body=QWidget();base=QHBoxLayout(body);base.setContentsMargins(0,0,0,0);base.setSpacing(0);self.setCentralWidget(body)
@@ -31,9 +34,11 @@ class MainWindow(QMainWindow):
         s.addStretch();s.addWidget(label('PROJETS & QUALITÉ'));s.addWidget(label('Un planning partagé.\nDes responsabilités claires.\nLes documents au bon endroit.',wrap=True));s.addSpacing(22)
         self.user_label=label('Session non connectée',wrap=True);s.addWidget(self.user_label)
         self.logout_button=button('Se déconnecter',self.action(self.logout));s.addWidget(self.logout_button)
+        self.password_button=button('Mon mot de passe',self.action(self.change_password));s.addWidget(self.password_button)
         s.addSpacing(8);s.addWidget(label('VERSION PILOTE · ' + APP_VERSION));base.addWidget(side)
         right=QWidget();r=QVBoxLayout(right);r.setContentsMargins(0,0,0,0);r.setSpacing(0)
         top=panel('top');tr=QHBoxLayout(top);tr.setContentsMargins(28,16,28,16)
+        self.back_button=button('← Retour',self.action(self.go_back));self.back_button.setEnabled(False);tr.addWidget(self.back_button)
         tr.addWidget(label('Pilotage des projets et des processus','subtitle'));tr.addStretch()
         tr.addWidget(label('● Démonstration locale' if demo else '● Serveur interne','eyebrow'))
         self.login_button=button('Se connecter',self.action(self.login));tr.addWidget(self.login_button);r.addWidget(top)
@@ -47,7 +52,9 @@ class MainWindow(QMainWindow):
             try:fn(*args)
             except Error as e:
                 QMessageBox.warning(self,'Tech Process',str(e))
-                if e.status==401:self.session();self.home()
+                if e.status==401:
+                    self.api.token,self.api.user='',None;self.reset_navigation();self.session();self.home()
+                elif e.status==428:self.change_password(required=True)
             except OSError as e:QMessageBox.warning(self,'Fichier indisponible',str(e))
         return run
 
@@ -56,6 +63,7 @@ class MainWindow(QMainWindow):
         self.user_label.setText(u['name']+('\nAdministrateur' if u['admin'] else '\nSession active') if u else 'Session non connectée')
         self.login_button.setText(u['name'] if u else 'Se connecter');self.login_button.setEnabled(not bool(u))
         self.logout_button.setVisible(bool(u));self.nav_admin.setVisible(bool(u and u['admin']))
+        self.password_button.setVisible(bool(u and 'account_management' in self.server_features))
 
     def update_mail_banner(self,mode,provider='graph'):
         self.mail_provider=provider
@@ -75,10 +83,13 @@ class MainWindow(QMainWindow):
         if self.demo:self.update_mail_banner('simulation');return
         try:health=self.api.request('/health')
         except Error:self.update_mail_banner('error');return
+        self.server_features=set(health.get('features',[]));self.password_button.setVisible(bool(self.api.user and 'account_management' in self.server_features))
         self.update_mail_banner(health.get('mail_mode','simulation'),health.get('mail_provider','graph'))
 
     def authenticated(self):
-        if self.api.token:return True
+        if self.api.token:
+            if self.api.user.get('must_change_password'):return self.change_password(required=True)
+            return True
         accepted=Login(self.api,self.demo,self).exec()==QDialog.Accepted;self.session();return accepted
 
     def login(self):
@@ -87,9 +98,79 @@ class MainWindow(QMainWindow):
     def logout(self):
         try:self.api.logout()
         except Error:pass
-        self.detail,self.pid,self.tid=None,None,None;self.session();self.home()
+        self.detail,self.pid,self.tid=None,None,None;self.reset_navigation();self.session();self.home()
+
+    def change_password(self,required=False):
+        if not self.api.token:return self.authenticated()
+        result=PasswordChange(self.api,required,self).exec()==QDialog.Accepted
+        if required and not result:
+            self.logout()
+        else:self.session()
+        return result
+
+    def form_auth_error(self,error):
+        if self._closed:return
+        if error.status==401:
+            self.api.token,self.api.user='',None;self.reset_navigation();self.session();self.home()
+            self.statusBar().showMessage('Session fermée. Reconnectez-vous pour continuer.')
+        elif error.status==428:self.change_password(required=True)
+
+    def reset_navigation(self):
+        self._view=None;self._history.clear();self._states.clear();self._process_archives.clear();self._tabs=None
+        self.detail,self.pid,self.tid=None,None,None
+        self.back_button.setEnabled(False)
+
+    def remember_view(self):
+        if self._view is None:return
+        state={}
+        if self._view[0]=='home':
+            state=dict(search=self.search.text(),kind=self.type_filter.currentText(),archives=self.home_archives.isChecked(),scroll=self.home_scroll.verticalScrollBar().value())
+        elif self._view[0]=='process':
+            state=dict(calendar=self.gantt.get_state(),tid=self.tid,all_docs=self.all_docs.isChecked(),archives=self.include_archives.isChecked(),splitter=self.process_splitter.sizes(),planning_scroll=self.planning_scroll.verticalScrollBar().value())
+        if self._tabs is not None:
+            state['tab']=self._tabs.currentIndex();state['tables']=[]
+            for widget in self._tabs.findChildren(QTableWidget):
+                row=widget.currentRow();item=widget.item(row,0) if row>=0 else None
+                state['tables'].append(dict(row=row,key=item.data(Qt.UserRole) if item else None,v=widget.verticalScrollBar().value(),h=widget.horizontalScrollBar().value()))
+        self._states[self._view]=state
+
+    def enter_view(self,key):
+        self.remember_view()
+        if self._view is not None and self._view!=key and not self._restoring:
+            self._history.append(self._view);self._history=self._history[-50:]
+        self._view=key;self._generation+=1
+        self.back_button.setEnabled(bool(self._history))
+        return self._states.get(key,{})
+
+    def restore_tab(self,tabs,state):
+        self._tabs=tabs;tabs.setCurrentIndex(min(state.get('tab',0),max(0,tabs.count()-1)))
+        generation=self._generation
+        def restore():
+            if generation!=self._generation:return
+            for widget,saved in zip(tabs.findChildren(QTableWidget),state.get('tables',[])):
+                row=saved.get('row',-1)
+                if saved.get('key') is not None:
+                    row=next((i for i in range(widget.rowCount()) if widget.item(i,0).data(Qt.UserRole)==saved['key']),-1)
+                if 0<=row<widget.rowCount():widget.setCurrentCell(row,0)
+                widget.verticalScrollBar().setValue(saved.get('v',0));widget.horizontalScrollBar().setValue(saved.get('h',0))
+        QTimer.singleShot(0,restore)
+
+    def go_back(self):
+        self.remember_view()
+        while self._history:
+            target=self._history.pop();self._restoring=True
+            try:
+                {'home':self.home,'dashboard':self.dashboard,'admin':self.administration}.get(target[0],lambda:self.open_process(target[1]))()
+                return
+            except Error as exc:
+                if exc.status not in (403,404):raise
+            finally:self._restoring=False;self.back_button.setEnabled(bool(self._history))
+        self._restoring=True
+        try:self.home()
+        finally:self._restoring=False
 
     def page(self,nav='home'):
+        self._tabs=None
         while self.content.count():
             item=self.content.takeAt(0)
             if item.widget():item.widget().hide();item.widget().deleteLater()
@@ -112,16 +193,24 @@ class MainWindow(QMainWindow):
 
     def home(self):
         self.refresh_mail_status()
-        self.cards=self.api.request('/cards');layout=self.page();controls=[button('Actualiser',self.action(self.home))]
+        archive=self.home_archives.isChecked() if self._view==('home',) else self._states.get(('home',),{}).get('archives',False)
+        archive=bool(archive and self.api.token and 'archives' in self.server_features)
+        self.cards=self.api.request('/cards?archived=1' if archive else '/cards');state=self.enter_view(('home',));layout=self.page();controls=[button('Actualiser',self.action(self.home))]
         if self.api.user and self.api.user['admin']:controls.append(button('+ Créer un espace',self.action(self.new_process),True))
         self.heading(layout,'Vue d’ensemble','Vos espaces de travail','Découvrez les projets et processus de l’entreprise. Les détails sont protégés par vos droits d’accès.',controls)
         self.metrics(layout,[(len(self.cards),'espaces','Le catalogue de l’entreprise'),(sum(c['kind']=='Projet' for c in self.cards),'projets','Des objectifs et des échéances'),(sum(c['kind']!='Projet' for c in self.cards),'processus','Qualité et amélioration continue')])
         filters=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText('Rechercher un espace ou un coordinateur…')
         self.type_filter=QComboBox();self.type_filter.addItems(['Tous les types','Projet','Processus qualité','Sous-processus']);self.type_filter.setMinimumWidth(185)
-        filters.addWidget(self.search,1);filters.addWidget(self.type_filter);layout.addLayout(filters)
+        self.search.setText(state.get('search',''));self.type_filter.setCurrentText(state.get('kind','Tous les types'))
+        self.home_archives=QCheckBox('Inclure les archives');self.home_archives.setChecked(archive);self.home_archives.setEnabled(bool(self.api.token and 'archives' in self.server_features))
+        filters.addWidget(self.search,1);filters.addWidget(self.type_filter);filters.addWidget(self.home_archives);layout.addLayout(filters)
         scroll=QScrollArea();scroll.setWidgetResizable(True);container=QWidget();self.grid=QGridLayout(container);self.grid.setContentsMargins(0,0,8,0);self.grid.setSpacing(18);self.grid.setAlignment(Qt.AlignTop)
         scroll.setWidget(container);layout.addWidget(scroll,1)
+        self.home_scroll=scroll
         self.search.textChanged.connect(self.render_cards);self.type_filter.currentTextChanged.connect(self.render_cards);self.render_cards()
+        self.home_archives.toggled.connect(self.action(self.home))
+        generation=self._generation
+        QTimer.singleShot(0,lambda:scroll.verticalScrollBar().setValue(state.get('scroll',0)) if generation==self._generation else None)
         layout.addWidget(label('ACCÈS PROTÉGÉ · Une carte visible ne donne pas accès au planning ni aux documents.','subtitle'))
 
     def render_cards(self):
@@ -137,15 +226,20 @@ class MainWindow(QMainWindow):
             h=QHBoxLayout();chip=label(c['kind'].upper(),'chip')
             if c['kind']=='Projet':chip.setStyleSheet('background:#fff1df;color:#a85d11;padding:4px 8px;border-radius:5px;font-size:10px;font-weight:700;')
             h.addWidget(chip);h.addStretch();h.addWidget(label('ACCÈS PROTÉGÉ','subtitle'));v.addLayout(h)
+            if c.get('archived'):v.addWidget(label('ARCHIVÉ · Lecture seule','eyebrow'))
             v.addWidget(label(c['title'],'cardTitle',True));desc=label(c['description'],'subtitle',True);desc.setMaximumHeight(53);v.addWidget(desc);v.addStretch()
             v.addWidget(label('Coordinateur · '+c['owner_name'],'subtitle'));b=button('Ouvrir l’espace     →',self.action(self.open_process,c['id']));b.setObjectName('cardOpen');v.addWidget(b);self.card_buttons[c['id']]=b
             self.grid.addWidget(box,index//2,index%2)
         if not cards:self.grid.addWidget(label('Aucun espace ne correspond à votre recherche.','subtitle'),0,0)
         self.grid.setColumnStretch(0,1);self.grid.setColumnStretch(1,1)
 
-    def open_process(self,pid):
+    def open_process(self,pid,focus_tid=None):
         if not self.authenticated():return
-        detail=self.api.request(f'/processes/{pid}');self.pid,self.detail=pid,detail
+        archive=self.include_archives.isChecked() if self._view==('process',pid) else self._states.get(('process',pid),{}).get('archives',self._process_archives.get(pid,False))
+        archive=archive or any(c['id']==pid and c.get('archived') for c in self.cards)
+        archive=bool(archive and 'archives' in self.server_features)
+        detail=self.api.request(f'/processes/{pid}'+('?archived=1' if archive else ''));state=self.enter_view(('process',pid));self.pid,self.detail=pid,detail
+        self.tid=focus_tid if focus_tid is not None else state.get('tid',self.tid)
         tasks=detail['tasks'];p=detail['process']
         if self.tid not in {t['id'] for t in tasks}:self.tid=tasks[0]['id'] if tasks else None
         layout=self.page();controls=[button('← Accueil',self.action(self.home)),button('Actualiser',self.action(self.open_process,pid))]
@@ -155,11 +249,18 @@ class MainWindow(QMainWindow):
                              (sum(late(t) for t in tasks),'en retard','Échéance dépassée, hors annulation'),
                              (sum(t['required_doc'] and not t['doc_count'] and t['status']!='Annulée' for t in tasks),'documents attendus','Tâches sans justificatif requis')])
         tabs=QTabWidget();planning=QWidget();pl=QVBoxLayout(planning);pl.setContentsMargins(12,12,12,12)
+        actions=QHBoxLayout();self.include_archives=QCheckBox('Inclure les tâches archivées');self.include_archives.setChecked(bool(archive));self.include_archives.setEnabled('archives' in self.server_features);actions.addWidget(self.include_archives);actions.addStretch()
+        if detail.get('can_manage',detail['manager']) and 'archives' in self.server_features:
+            if not p.get('archived'):actions.addWidget(button('Modifier l’espace',self.action(self.edit_process)))
+            actions.addWidget(button('Restaurer l’espace' if p.get('archived') else 'Archiver l’espace',self.action(self.archive_process,not bool(p.get('archived')))))
+            actions.addWidget(button('Supprimer l’espace',self.action(self.delete_process)))
+        pl.addLayout(actions)
+        if p.get('archived'):pl.addWidget(label('ESPACE ARCHIVÉ · Consultation de l’historique et des documents en lecture seule.','note',True))
         legend=QHBoxLayout();legend.addWidget(label('PLANNING GANTT','eyebrow'));legend.addStretch()
         for title,color in [('● En cours','#006a7b'),('● À faire','#426d95'),('● Terminée','#20948b'),('● Retard','#ce5860'),('! Document attendu','#c76d13')]:
             w=label(title);w.setStyleSheet(f'color:{color};font-size:11px;');legend.addWidget(w)
         pl.addLayout(legend);splitter=QSplitter(Qt.Horizontal)
-        chart=QScrollArea();self.gantt=Gantt(tasks);chart.setWidget(self.gantt);splitter.addWidget(chart)
+        self.gantt=CalendarPlanner(tasks);splitter.addWidget(self.gantt);self.process_splitter=splitter
         docs_panel=QWidget();docs_panel.setMinimumWidth(270);dl=QVBoxLayout(docs_panel);dl.setContentsMargins(12,3,3,3);dl.setSpacing(8)
         self.task_title=label('','cardTitle',True);dl.addWidget(self.task_title)
         self.task_meta=label('','subtitle',True);dl.addWidget(self.task_meta)
@@ -170,9 +271,16 @@ class MainWindow(QMainWindow):
         doc_actions=QHBoxLayout();self.upload_button=button('+ Ajouter',self.action(self.upload_document));self.doc_open=button('Ouvrir',self.action(self.open_document));doc_actions.addWidget(self.upload_button);doc_actions.addWidget(self.doc_open);dl.addLayout(doc_actions)
         self.doc_save=button('Enregistrer une copie…',self.action(self.save_document));dl.addWidget(self.doc_save)
         self.comment_button=button('Commentaires',self.action(self.show_comments));dl.addWidget(self.comment_button);dl.addStretch()
+        if detail.get('can_manage',detail['manager']) and 'archives' in self.server_features:
+            self.archive_task_button=button('Archiver la tâche',self.action(self.archive_selected_task));dl.addWidget(self.archive_task_button)
+            self.delete_task_button=button('Supprimer la tâche',self.action(self.delete_selected_task));dl.addWidget(self.delete_task_button)
+        else:self.archive_task_button,self.delete_task_button=None,None
         doc_scroll=QScrollArea();doc_scroll.setWidgetResizable(True);doc_scroll.setMinimumWidth(290);doc_scroll.setMaximumWidth(380);doc_scroll.setWidget(docs_panel);splitter.addWidget(doc_scroll);splitter.setSizes([840,310])
+        splitter.setMinimumHeight(430)
         pl.addWidget(splitter,1);pl.addWidget(label('Cliquez sur une tâche pour ses documents. Double-cliquez pour sa fiche. Trait orange : aujourd’hui.','subtitle'))
-        tabs.addTab(planning,'Planning et documents')
+        planning.setMinimumHeight(560)
+        self.planning_scroll=QScrollArea();self.planning_scroll.setWidgetResizable(True);self.planning_scroll.setWidget(planning)
+        tabs.addTab(self.planning_scroll,'Planning et documents')
         team=QWidget();tl=QVBoxLayout(team);tl.setContentsMargins(18,18,18,18);tr=QHBoxLayout()
         tr.addWidget(label('Les droits sont propres à cet espace, y compris pour ses sous-processus.','subtitle',True),1)
         if detail['manager']:tr.addWidget(button('Gérer les membres',self.action(self.manage_members),True))
@@ -181,15 +289,38 @@ class MainWindow(QMainWindow):
         for child in [c for c in self.cards if c['parent_id']==pid]:tl.addWidget(button('Sous-espace · '+child['title']+' →',self.action(self.open_process,child['id'])))
         tabs.addTab(team,f"Équipe et sous-espaces ({len(detail['members'])})")
         tabs.addTab(table(['Date','Auteur','Action'],[(moment(a['created']),a['author'],a['action']) for a in detail['audit']]),'Historique')
-        layout.addWidget(tabs,1);self.gantt.selected.connect(self.select_task);self.gantt.edit.connect(lambda tid:self.action(self.edit_task,tid)());self.select_task(self.tid)
+        layout.addWidget(tabs,1);self.restore_tab(tabs,state)
+        if state.get('calendar'):self.gantt.restore_state(state['calendar'])
+        focused=next((t for t in tasks if t['id']==focus_tid),None)
+        if focused and not any(t['id']==focus_tid for t in self.gantt.visible_tasks):
+            first=month_bounds(date.fromisoformat(focused['start']))[0];last=month_bounds(date.fromisoformat(focused['end']))[1]
+            self.gantt.set_range(first,last,center=date.fromisoformat(focused['start']))
+        self.all_docs.setChecked(state.get('all_docs',False))
+        if state.get('splitter'):splitter.setSizes(state['splitter'])
+        generation=self._generation
+        QTimer.singleShot(0,lambda:self.planning_scroll.verticalScrollBar().setValue(state.get('planning_scroll',0)) if generation==self._generation else None)
+        self.gantt.selected.connect(self.select_task);self.gantt.edit.connect(lambda tid:self.action(self.edit_task,tid)())
+        self.gantt.range_changed.connect(self.calendar_range_changed);self.calendar_range_changed()
+        self.include_archives.toggled.connect(self.action(self.open_process,pid))
         self.statusBar().showMessage(('Démonstration locale · ' if self.demo else 'Connecté · Données enregistrées sur le service central · ')+self.mail_caption)
 
+    def calendar_range_changed(self):
+        visible=self.gantt.visible_tasks
+        if self.tid not in {t['id'] for t in visible}:self.tid=visible[0]['id'] if visible else None
+        self.select_task(self.tid)
+
     def select_task(self,tid):
+        if self.detail is None:return
         self.tid=tid;self.gantt.active=tid;self.gantt.update();t=next((t for t in self.detail['tasks'] if t['id']==tid),None)
         self.edit_button.setEnabled(bool(t));self.comment_button.setEnabled(bool(t))
-        self.upload_button.setEnabled(bool(t and (self.detail['manager'] or t['assignee']==self.api.user['id'])))
+        editable=bool(t and not t.get('archived') and not self.detail['process'].get('archived'))
+        self.upload_button.setEnabled(bool(editable and self.api.user and (self.detail['manager'] or t['assignee']==self.api.user['id'])))
+        if self.archive_task_button:
+            self.archive_task_button.setEnabled(bool(t and not self.detail['process'].get('archived')))
+            self.archive_task_button.setText('Restaurer la tâche' if t and t.get('archived') else 'Archiver la tâche')
+            self.delete_task_button.setEnabled(bool(t and not self.detail['process'].get('archived')))
         if t:
-            self.task_title.setText(t['title']);self.task_meta.setText(f"{t['assignee_name']}\n{day(t['start'])} → {day(t['end'])}\n{t['status']} · {t['progress']} %")
+            self.task_title.setText(t['title']);self.task_meta.setText(f"{t['assignee_name']}\n{day(t['start'])} → {day(t['end'])}\n{t['status']} · {t['progress']} %"+('\nARCHIVÉE' if t.get('archived') else ''))
             self.task_desc.setText(t['description']);self.task_desc.setToolTip(t['description'])
             count=sum(c['tid']==tid for c in self.detail['comments']);self.comment_button.setText(f'Commentaires ({count})')
         else:
@@ -214,6 +345,40 @@ class MainWindow(QMainWindow):
         task=next((t for t in self.detail['tasks'] if t['id']==tid),None) if tid else None
         form=TaskForm(self.api,self.detail,task,self)
         if form.exec()==QDialog.Accepted:self.tid=form.saved_id;self.open_process(self.pid)
+
+    def confirm(self,title,body):
+        return QMessageBox.question(self,title,body,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes
+
+    def archive_selected_task(self):
+        task=next((t for t in self.detail['tasks'] if t['id']==self.tid),None)
+        if not task:return
+        archive=not bool(task.get('archived'))
+        if not self.confirm('Archiver la tâche' if archive else 'Restaurer la tâche',
+                            ('Retirer du planning actif et arrêter les rappels de ' if archive else 'Remettre au planning actif ')+f'« {task["title"]} » ?'):return
+        self.api.request(f'/tasks/{task["id"]}/archive',{'archived':archive})
+        self.open_process(self.pid)
+
+    def delete_selected_task(self):
+        task=next((t for t in self.detail['tasks'] if t['id']==self.tid),None)
+        if not task or not self.confirm('Supprimer la tâche',f'Supprimer définitivement « {task["title"]} » ? Les tâches ayant une activité à conserver doivent être archivées.'):return
+        self.api.request(f'/tasks/{task["id"]}/delete',{})
+        self.tid=None;self.open_process(self.pid)
+
+    def archive_process(self,archive):
+        p=self.detail['process']
+        if not self.confirm('Archiver l’espace' if archive else 'Restaurer l’espace',
+                            'Archiver cet espace et ses sous-espaces, avec arrêt des rappels ?' if archive else 'Restaurer cet espace et les sous-espaces archivés avec lui ?'):return
+        self.api.request(f'/processes/{p["id"]}/archive',{'archived':archive})
+        self._process_archives[p['id']]=True
+        self.include_archives.blockSignals(True);self.include_archives.setChecked(True);self.include_archives.blockSignals(False)
+        self.open_process(p['id'])
+
+    def delete_process(self):
+        p=self.detail['process']
+        if not self.confirm('Supprimer l’espace',f'Supprimer définitivement « {p["title"]} » ? Un espace contenant des tâches, sous-espaces ou une activité doit être archivé.'):return
+        self.api.request(f'/processes/{p["id"]}/delete',{})
+        self.home();self._states.pop(('process',p['id']),None)
+        self._history=[key for key in self._history if key!=('process',p['id'])];self.back_button.setEnabled(bool(self._history))
 
     def selected_doc(self):
         item=self.doc_list.currentItem();return item.data(Qt.UserRole) if item else None
@@ -240,31 +405,45 @@ class MainWindow(QMainWindow):
 
     def show_comments(self):
         if not self.tid:return
-        d=QDialog(self);d.setWindowTitle('Commentaires de la tâche');d.setMinimumSize(530,450);v=QVBoxLayout(d);v.addWidget(label('Commentaires','title'))
+        d=Form('Commentaires de la tâche',parent=self);d.setMinimumSize(530,450)
         listing=QListWidget();comments=[c for c in self.detail['comments'] if c['tid']==self.tid]
         for c in comments:listing.addItem(f"{c['author_name']} · {moment(c['created'])}\n{c['body']}")
         if not comments:listing.addItem('Aucun commentaire pour cette tâche.')
-        v.addWidget(listing,1);entry=QTextEdit();entry.setPlaceholderText('Votre commentaire…');entry.setMaximumHeight(90);v.addWidget(entry)
-        row=QHBoxLayout();row.addStretch();row.addWidget(button('Fermer',d.reject))
+        d.form.addRow(listing);entry=QTextEdit();entry.setPlaceholderText('Votre commentaire…');entry.setMaximumHeight(90);d.form.addRow(entry)
+        d.buttons.button(QDialogButtonBox.Save).setText('Publier')
+        task=next(t for t in self.detail['tasks'] if t['id']==self.tid)
+        if task.get('archived') or self.detail['process'].get('archived'):
+            entry.setEnabled(False);d.buttons.button(QDialogButtonBox.Save).hide()
         def publish():self.api.request(f'/tasks/{self.tid}/comments',{'body':entry.toPlainText()});d.accept()
-        row.addWidget(button('Publier',self.action(publish),True));v.addLayout(row)
+        self.save_form(d,publish)
         if d.exec()==QDialog.Accepted:self.open_process(self.pid)
 
     def save_form(self,form,fn):
         def save():
             try:fn();form.accept()
-            except Error as e:form.error.setText(str(e))
+            except Error as e:form.report_error(e)
         form.save=save
 
     def new_process(self):
-        d=Form('Créer un espace','La description apparaît sur une carte visible par tous : utilisez un texte non confidentiel.',self)
-        title=QLineEdit();kind=QComboBox();kind.addItems(['Projet','Processus qualité','Sous-processus']);desc=QTextEdit();desc.setMaximumHeight(100)
+        self.process_form()
+
+    def edit_process(self):
+        self.process_form(self.detail['process'])
+
+    def process_form(self,process=None):
+        d=Form('Modifier l’espace' if process else 'Créer un espace','La description apparaît sur une carte visible par tous : utilisez un texte non confidentiel.',self)
+        title=QLineEdit(process['title'] if process else '');kind=QComboBox();kind.addItems(['Projet','Processus qualité','Sous-processus']);desc=QTextEdit();desc.setMaximumHeight(100)
+        if process:kind.setCurrentText(process['kind']);desc.setPlainText(process['description'])
         owner=QComboBox()
-        for u in self.api.request('/users'):owner.addItem(u['name'],u['id'])
+        for u in self.api.request('/users'):
+            if u.get('active',1):owner.addItem(u['name'],u['id'])
+        if process:owner.setCurrentIndex(owner.findData(process['owner_id']))
         parent=QComboBox();parent.addItem('Aucun — espace autonome',None)
-        for c in self.cards:parent.addItem(c['title'],c['id'])
+        for c in self.api.request('/cards'):
+            if not process or c['id']!=process['id']:parent.addItem(c['title'],c['id'])
+        if process:parent.setCurrentIndex(max(0,parent.findData(process['parent_id'])))
         for name,w in [('Nom',title),('Type',kind),('Description publique',desc),('Coordinateur',owner),('Rattachement',parent)]:d.form.addRow(name,w)
-        def save():d.saved_id=self.api.request('/processes',dict(title=title.text(),kind=kind.currentText(),description=desc.toPlainText(),owner_id=owner.currentData(),parent_id=parent.currentData()))['id']
+        def save():d.saved_id=self.api.request(f'/processes/{process["id"]}' if process else '/processes',dict(title=title.text(),kind=kind.currentText(),description=desc.toPlainText(),owner_id=owner.currentData(),parent_id=parent.currentData()))['id']
         self.save_form(d,save)
         if d.exec()==QDialog.Accepted:self.cards=self.api.request('/cards');self.tid=None;self.open_process(d.saved_id)
 
@@ -282,7 +461,7 @@ class MainWindow(QMainWindow):
 
     def dashboard(self):
         if not self.authenticated():return
-        data=self.api.request('/dashboard');tasks=data['tasks'];active=[t for t in tasks if t['status'] not in ('Terminée','Annulée')];layout=self.page('dash')
+        data=self.api.request('/dashboard');state=self.enter_view(('dashboard',));tasks=data['tasks'];active=[t for t in tasks if t['status'] not in ('Terminée','Annulée')];layout=self.page('dash')
         self.heading(layout,'Mon activité','Bonjour, '+data['user']['name'].split()[0],'Les tâches qui vous sont affectées, dans vos espaces autorisés.',[button('Actualiser',self.action(self.dashboard))])
         self.metrics(layout,[(len(active),'tâches actives','Tous vos espaces confondus'),(sum(late(t) for t in active),'en retard','À traiter en priorité'),(sum(str(date.today())<=t['end']<=str(date.today()+timedelta(days=7)) for t in active),'à 7 jours','Vos prochaines échéances')])
         tabs=QTabWidget()
@@ -292,22 +471,46 @@ class MainWindow(QMainWindow):
                 w.item(i,0).setData(Qt.UserRole,(t['pid'],t['id']))
                 if late(t):w.item(i,3).setForeground(QColor('#bf4556'))
             w.cellDoubleClicked.connect(lambda row,col,widget=w:self.action(self.open_dashboard_task,widget,row)());tabs.addTab(w,f'{caption} ({len(group)})')
-        layout.addWidget(tabs,1);layout.addWidget(label('Double-cliquez sur une ligne pour ouvrir sa tâche dans le planning.','subtitle'))
+        self.restore_tab(tabs,state);layout.addWidget(tabs,1);layout.addWidget(label('Double-cliquez sur une ligne pour ouvrir sa tâche dans le planning.','subtitle'))
 
     def open_dashboard_task(self,widget,row):
-        pid,self.tid=widget.item(row,0).data(Qt.UserRole);self.open_process(pid)
+        pid,tid=widget.item(row,0).data(Qt.UserRole);self.open_process(pid,focus_tid=tid)
 
     def administration(self):
         if not self.authenticated():return
-        self.refresh_mail_status();data=self.api.request('/admin');layout=self.page('admin')
+        self.refresh_mail_status();data=self.api.request('/admin');state=self.enter_view(('admin',));layout=self.page('admin')
         mail=data.get('mail',{});deliveries=data.get('deliveries',[]);simulations=data.get('reminders',[])
         self.update_mail_banner(mail.get('mode',self.mail_mode),mail.get('provider','graph'))
-        self.heading(layout,'Administration','Comptes et suivi de l’application','L’administrateur peut accéder à tous les espaces. Les actions sont journalisées.',[button('Actualiser',self.action(self.administration)),button('+ Créer un compte',self.action(self.new_user),True)])
+        create_account=button('+ Créer un compte',self.action(self.new_user),True);create_account.setEnabled('account_management' in self.server_features)
+        self.heading(layout,'Administration','Comptes et suivi de l’application','L’administrateur peut accéder à tous les espaces. Les actions sont journalisées.',[button('Actualiser',self.action(self.administration)),create_account])
+        if 'account_management' not in self.server_features:
+            layout.addWidget(label('Le serveur central doit être mis à jour pour activer la nouvelle gestion des comptes et des archives.','note',True))
         self.metrics(layout,[(len(data['users']),'comptes','Utilisateurs de cette installation'),(len(self.cards),'espaces','Projets et processus'),(len(deliveries),'livraisons affichées','200 dernières au maximum')])
         tabs=QTabWidget();accounts=QWidget();al=QVBoxLayout(accounts);al.setContentsMargins(16,16,16,16);ar=QHBoxLayout()
-        ar.addWidget(label('Renseignez les adresses professionnelles pour les rappels de tâches.','subtitle',True),1)
-        ar.addWidget(button('Modifier une adresse mail',self.action(self.edit_user_email,data['users'])));al.addLayout(ar)
-        al.addWidget(table(['Nom','Identifiant','Adresse mail','Rôle global'],[(u['name'],u['username'],u['email'],'Administrateur' if u['admin'] else 'Utilisateur') for u in data['users']]),1);tabs.addTab(accounts,'Comptes')
+        ar.addWidget(label('Sélectionnez un compte. Les mots de passe provisoires doivent être changés à la connexion.','subtitle',True),1);al.addLayout(ar)
+        self.account_users={u['id']:u for u in data['users']}
+        self.accounts_table=table(['Nom','Identifiant','Adresse mail','Rôle','État'],[(u['name'],u['username'],u['email'],'Administrateur' if u['admin'] else 'Utilisateur',
+                'Désactivé' if not u.get('active',1) else 'Mot de passe provisoire' if u.get('must_change_password') else 'Actif') for u in data['users']])
+        for i,u in enumerate(data['users']):self.accounts_table.item(i,0).setData(Qt.UserRole,u['id'])
+        if data['users']:self.accounts_table.selectRow(0)
+        al.addWidget(self.accounts_table,1)
+        account_actions=QHBoxLayout()
+        for caption,fn in [('Modifier le compte',self.edit_account),('Réinitialiser le mot de passe',self.reset_account_password),('Activer / Désactiver',self.toggle_account),('Supprimer le compte',self.delete_account)]:
+            b=button(caption,self.action(fn));b.setEnabled(bool(data['users'] and 'account_management' in self.server_features));account_actions.addWidget(b)
+        if 'account_management' not in self.server_features:
+            account_actions.addWidget(button('Modifier une adresse mail',self.action(self.edit_user_email,data['users'])))
+        al.addLayout(account_actions);tabs.addTab(accounts,'Comptes')
+        spaces=QWidget();sl=QVBoxLayout(spaces);sl.setContentsMargins(16,16,16,16)
+        all_spaces=self.api.request('/cards?archived=1' if 'archives' in self.server_features else '/cards')
+        sl.addWidget(label('Espaces actifs et archivés. Ouvrez un espace pour modifier ses informations ou gérer son archivage.','subtitle',True))
+        space_table=table(['Nom','Type','Coordinateur','État'],[(p['title'],p['kind'],p['owner_name'],'Archivé' if p.get('archived') else 'Actif') for p in all_spaces])
+        for i,p in enumerate(all_spaces):space_table.item(i,0).setData(Qt.UserRole,p['id'])
+        def open_space(row,col=0):
+            pid=space_table.item(row,0).data(Qt.UserRole)
+            self._process_archives[pid]=True;self.open_process(pid)
+        space_table.cellDoubleClicked.connect(lambda row,col:self.action(open_space,row,col)());sl.addWidget(space_table,1)
+        sr=QHBoxLayout();sr.addStretch();sr.addWidget(button('+ Créer un espace',self.action(self.new_process),True));sl.addLayout(sr)
+        tabs.addTab(spaces,'Espaces')
         reminder=QWidget();rl=QVBoxLayout(reminder);rl.setContentsMargins(16,16,16,16);row=QHBoxLayout()
         schedule='\nVérification chaque minute : avant l’échéance, le jour même, puis une relance par jour de retard.'
         if mail.get('hour') is not None:
@@ -334,8 +537,53 @@ class MainWindow(QMainWindow):
         rt=table(['Date','Destinataire','Objet','État'],[(moment(r['created']),r['recipient'],r['subject'],r['status']) for r in simulations])
         for i,r in enumerate(simulations):rt.item(i,2).setToolTip(r['body'])
         hl.addWidget(rt,1);tabs.addTab(history,'Simulations historiques')
-        tabs.addTab(table(['Date','Auteur','Action'],[(moment(a['created']),a['author'],a['action']) for a in data['audit']]),'Journal des actions');layout.addWidget(tabs,1)
+        tabs.addTab(table(['Date','Auteur','Action'],[(moment(a['created']),a['author'],a['action']) for a in data['audit']]),'Journal des actions');self.restore_tab(tabs,state);layout.addWidget(tabs,1)
         layout.addWidget(label('La configuration Microsoft 365 ou Outlook et l’activation des envois se font sur la machine serveur avec l’outil en ligne de commande.','subtitle',True))
+
+    def selected_account(self):
+        row=self.accounts_table.currentRow()
+        if row<0:raise Error('Sélectionnez un compte dans la liste.')
+        return self.account_users[self.accounts_table.item(row,0).data(Qt.UserRole)]
+
+    def edit_account(self):
+        user=self.selected_account();d=Form('Modifier le compte','L’identifiant doit être unique. Les changements de droits ou d’identifiant ferment les sessions de ce compte.',self)
+        name,username,email=QLineEdit(user['name']),QLineEdit(user['username']),QLineEdit(user['email'])
+        admin=QCheckBox('Administrateur — accès à tous les espaces');admin.setChecked(bool(user['admin']))
+        for caption,w in [('Nom complet',name),('Identifiant',username),('Adresse mail',email),('Rôle',admin)]:d.form.addRow(caption,w)
+        d.relogin=False
+        def save():
+            payload=dict(name=name.text(),username=username.text(),email=email.text(),admin=admin.isChecked())
+            result=self.api.request(f'/users/{user["id"]}',payload)
+            if self.api.user['id']==user['id']:
+                d.relogin=username.text().strip()!=user['username'] or bool(admin.isChecked())!=bool(user['admin'])
+                if not d.relogin:self.api.user=result.get('user',dict(self.api.user,**payload))
+        self.save_form(d,save)
+        if d.exec()==QDialog.Accepted:
+            if d.relogin:self.logout();self.statusBar().showMessage('Compte modifié. Reconnectez-vous avec votre identifiant actuel.')
+            else:self.session();self.administration()
+
+    def reset_account_password(self):
+        user=self.selected_account();d=Form('Réinitialiser le mot de passe','Le nouveau mot de passe est provisoire : la personne devra le remplacer à sa prochaine connexion. Les sessions existantes seront fermées.',self)
+        password,confirmation=PasswordField(),PasswordField();password.setPlaceholderText('12 caractères minimum')
+        d.form.addRow('Compte',label(user['name']+' · '+user['username']));d.form.addRow('Mot de passe provisoire',password);d.form.addRow('Confirmation',confirmation)
+        def save():
+            if password.text()!=confirmation.text():raise Error('Les mots de passe diffèrent.')
+            self.api.request(f'/users/{user["id"]}/reset-password',{'password':password.text()});password.clear();confirmation.clear()
+        self.save_form(d,save)
+        if d.exec()==QDialog.Accepted:
+            if self.api.user['id']==user['id']:self.logout()
+            else:self.administration()
+
+    def toggle_account(self):
+        user=self.selected_account();active=not bool(user.get('active',1))
+        if not self.confirm('Activer le compte' if active else 'Désactiver le compte',
+                            ('Autoriser de nouveau la connexion de ' if active else 'Fermer les sessions et désactiver la connexion de ')+user['name']+' ?'):return
+        self.api.request(f'/users/{user["id"]}',{'active':active});self.administration()
+
+    def delete_account(self):
+        user=self.selected_account()
+        if not self.confirm('Supprimer le compte',f'Supprimer définitivement le compte « {user["username"]} » ? Un compte lié à des projets ou à un historique doit être désactivé.'):return
+        self.api.request(f'/users/{user["id"]}/delete',{});self.administration()
 
     def edit_user_email(self,users):
         if not self.api.user or not self.api.user['admin']:raise Error('Accès réservé aux administrateurs.',403)
@@ -352,8 +600,8 @@ class MainWindow(QMainWindow):
         if d.exec()==QDialog.Accepted:self.administration()
 
     def new_user(self):
-        d=Form('Créer un compte','Compte personnel propre à cette version ; connexion Microsoft 365 non activée.',self)
-        name,username,email,password=QLineEdit(),QLineEdit(),QLineEdit(),QLineEdit();password.setEchoMode(QLineEdit.Password);password.setPlaceholderText('12 caractères minimum')
+        d=Form('Créer un compte','Définissez un mot de passe provisoire. La personne devra le remplacer à sa première connexion.',self)
+        name,username,email,password=QLineEdit(),QLineEdit(),QLineEdit(),PasswordField();password.setPlaceholderText('12 caractères minimum')
         admin=QCheckBox('Administrateur — accès à tous les espaces')
         for title,w in [('Nom complet',name),('Identifiant',username),('Adresse mail',email),('Mot de passe',password),('Rôle',admin)]:d.form.addRow(title,w)
         def save():self.api.request('/users',dict(name=name.text(),username=username.text(),email=email.text(),password=password.text(),admin=admin.isChecked()));password.clear()
@@ -367,6 +615,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Vérification terminée : {r['count']} nouveau(x) {suffix}")
 
     def closeEvent(self,event):
+        self._closed=True;self._generation+=1
         try:self.api.logout()
         except Error:pass
         try:self.temp.cleanup()

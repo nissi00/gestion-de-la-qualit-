@@ -10,6 +10,8 @@ Application de bureau interne de gestion de projets et de processus qualité pou
 - Coordinateur et collaborateurs autorisés par espace ; connexion à l'ouverture des détails.
 - Session conservée jusqu'à la fermeture complète de l'application ou la déconnexion, avec une limite technique de 12 heures.
 - Planning Gantt natif avec tâches, responsables, dates, statuts, avancement et dépendances fin-début.
+- Calendrier borné et vues Jour/Semaine/Mois, défilement avec noms et dates fixes, navigation Retour conservant la vue.
+- Gestion des comptes, mots de passe provisoires et réinitialisation ; modification, archivage et suppression contrôlée des espaces et tâches.
 - Documents par tâche, indicateurs de pièces attendues, commentaires et historique des actions.
 - Tableau de bord personnel, administration et rappels dédoublonnés, en simulation ou par mail Microsoft 365 après configuration.
 - Service central interne et utilitaire de sauvegarde SQLite avec documents.
@@ -72,8 +74,9 @@ La suite métier/transport couvre les droits, sessions, documents, dépendances,
 - [Guide technique](GUIDE_TECHNIQUE.md)
 - [Mises à jour automatiques](UPDATE_AUTOMATIQUE.md)
 - [Rappels Microsoft 365](MAIL_MICROSOFT365.md)
+- [Comptes, archives, calendrier et navigation](GESTION_ET_PLANNING.md)
 - [Validation](VALIDATION.txt)
 - [Aperçus de l'interface](apercus/)
 
-La connexion des utilisateurs à l'application reste interne à Tech Process ; l'intégration Microsoft 365 concerne l'envoi des mails par le serveur. La version actuelle ne comprend pas les migrations automatiques de la base, le glisser-déposer des tâches, ni le workflow de versions et d'approbation des procédures. Les mises à jour automatiques des clients sont limitées au schéma de données compatible ; le processus de publication doit être configuré et validé dans l'entreprise. Les dépendances ne recalculent pas automatiquement les dates. Sauvegarder la base et les documents avant une mise à jour du service central ou une migration.
+La connexion des utilisateurs à l'application reste interne à Tech Process ; l'intégration Microsoft 365/Outlook concerne l'envoi des mails. Le glisser-déposer, les sous-tâches et le workflow de versions/approbation documentaire ne sont pas inclus. Les colonnes de gestion sont ajoutées au démarrage du nouveau serveur ; les mises à jour des clients restent limitées au protocole compatible. Le serveur central se remplace séparément après sauvegarde. Les dépendances ne recalculent pas automatiquement les dates. Voir le guide de gestion pour la migration et le retour arrière cohérent.
 

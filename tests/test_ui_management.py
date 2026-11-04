@@ -1,0 +1,176 @@
+"""Navigation et formulaires sensibles, sur un service et des données temporaires."""
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+try:
+    from PySide6.QtCore import QTimer,Qt
+    from PySide6.QtWidgets import QApplication,QDialog,QLineEdit,QMessageBox
+    from widgets import PasswordField,PasswordChange,Login,Form
+    from ui import MainWindow
+    QT_AVAILABLE=True
+except ModuleNotFoundError as exc:
+    if not (exc.name or '').startswith(('PySide6','shiboken6')):raise
+    QT_AVAILABLE=False
+from core import Store,Error
+from transport import Server,Client
+
+
+@unittest.skipUnless(QT_AVAILABLE,'PySide6 nécessaire pour les parcours de navigation')
+class ManagementUITests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app=QApplication.instance() or QApplication([])
+        cls.template=tempfile.TemporaryDirectory();Store(cls.template.name,demo=True)
+    @classmethod
+    def tearDownClass(cls):cls.template.cleanup()
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();shutil.copytree(self.template.name,self.tmp.name,dirs_exist_ok=True)
+        self.store=Store(self.tmp.name);self.server=Server(('127.0.0.1',0),self.store)
+        threading.Thread(target=self.server.serve_forever,daemon=True).start()
+        self.api=Client(f'http://127.0.0.1:{self.server.server_port}');self.api.login('admin','Demo-2026!')
+        self.window=MainWindow(self.api,True);self.window.show();self.events()
+    def events(self):self.app.processEvents();self.app.processEvents()
+    def tearDown(self):
+        self.window.close();self.server.shutdown();self.server.server_close();self.events();self.tmp.cleanup()
+
+    def test_eye_does_not_edit_or_save_password(self):
+        field=PasswordField();field.setText('Secret-test-2026')
+        self.assertEqual(field.echoMode(),QLineEdit.Password)
+        field.eye.click();self.assertEqual(field.echoMode(),QLineEdit.Normal)
+        field.eye.click();self.assertEqual(field.echoMode(),QLineEdit.Password)
+        self.assertEqual(field.text(),'Secret-test-2026')
+        field.deleteLater()
+
+    def test_home_back_restores_filters_and_private_history_clears_on_logout(self):
+        self.window.search.setText('audit');self.window.type_filter.setCurrentText('Projet')
+        self.window.open_process(1);self.events();self.window.go_back();self.events()
+        self.assertEqual(self.window._view,('home',))
+        self.assertEqual(self.window.search.text(),'audit');self.assertEqual(self.window.type_filter.currentText(),'Projet')
+        self.window.open_process(1);self.window.logout();self.events()
+        self.assertEqual(self.window._history,[]);self.assertFalse(self.window.back_button.isEnabled())
+        self.assertIsNone(self.window.detail)
+
+    def test_calendar_state_survives_refresh_and_back(self):
+        w=self.window;w.open_process(1);self.events()
+        w.gantt.set_range(date(2026,1,1),date(2027,12,31),mode='Semaine')
+        w.gantt.view.horizontalScrollBar().setValue(150);w.select_task(2)
+        w._tabs.setCurrentIndex(1);before=w.gantt.get_state()
+        w.open_process(1);self.events()
+        self.assertEqual(w.gantt.get_state(),before);self.assertEqual(w._tabs.currentIndex(),1)
+        w.dashboard();self.events();w.go_back();self.events()
+        self.assertEqual(w._view,('process',1));self.assertEqual(w.gantt.get_state(),before)
+
+    def test_archive_task_removed_from_active_chart_and_restorable_read_only(self):
+        w=self.window;w.open_process(4);w.select_task(10)
+        with patch.object(w,'confirm',return_value=True):w.archive_selected_task()
+        self.events();self.assertNotIn(10,[t['id'] for t in w.gantt.tasks])
+        w.include_archives.setChecked(True);self.events()
+        self.assertIn(10,[t['id'] for t in w.gantt.tasks]);w.select_task(10)
+        self.assertFalse(w.upload_button.isEnabled());self.assertIn('Restaurer',w.archive_task_button.text())
+        with patch.object(w,'confirm',return_value=True):w.archive_selected_task()
+        self.events();self.assertFalse(next(t for t in w.detail['tasks'] if t['id']==10)['archived'])
+
+    def test_no_accidental_abandon_of_unsaved_form(self):
+        dialog=Form('Essai',parent=self.window);field=QLineEdit();dialog.form.addRow('Nom',field);dialog.show();self.events()
+        field.setText('Modification')
+        with patch.object(QMessageBox,'question',return_value=QMessageBox.Cancel):dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        with patch.object(QMessageBox,'question',return_value=QMessageBox.Cancel):dialog.close()
+        self.assertTrue(dialog.isVisible())
+        with patch.object(QMessageBox,'question',return_value=QMessageBox.Discard):dialog.reject()
+        self.assertFalse(dialog.isVisible());dialog.deleteLater()
+
+    def test_first_login_cannot_access_app_before_personal_password(self):
+        self.store.create_user(self.api.token,dict(username='nouveau',name='Nouveau',email='nouveau@example.test',password='Provisoire-2026'))
+        client=Client(self.api.address);login=Login(client,False,self.window)
+        login.username.setText('nouveau');login.password.setText('Provisoire-2026')
+        completed=[]
+        def change():
+            dialog=self.app.activeModalWidget()
+            if not isinstance(dialog,PasswordChange):
+                completed.append(False);return
+            dialog.old.setText('Provisoire-2026');dialog.password.setText('Personnel-2026!');dialog.confirmation.setText('Personnel-2026!');dialog.save();completed.append(True)
+        QTimer.singleShot(0,change);login.save()
+        self.assertEqual(completed,[True]);self.assertEqual(login.result(),QDialog.Accepted)
+        self.assertFalse(client.user['must_change_password']);self.assertTrue(client.request('/dashboard'))
+        login.deleteLater();client.logout()
+
+    def test_admin_exposes_account_and_space_management(self):
+        self.window.administration();self.events()
+        self.assertEqual(self.window._view,('admin',))
+        self.assertEqual(self.window.accounts_table.rowCount(),4)
+        captions=[self.window._tabs.tabText(i) for i in range(self.window._tabs.count())]
+        self.assertIn('Espaces',captions);self.assertIn('Comptes',captions)
+        self.assertEqual(self.window.selected_account()['username'],'admin')
+
+    def test_old_server_remains_usable_until_central_upgrade(self):
+        original=self.api.request
+        def old_server(path,data=None):
+            if '?' in path:raise Error('Ancien serveur : route inconnue.',404)
+            response=original(path,data)
+            if path=='/health':response.pop('features',None)
+            return response
+        self.window.demo=False
+        with patch.object(self.api,'request',side_effect=old_server):
+            self.window.home();self.window.administration();self.events()
+            self.assertNotIn('archives',self.window.server_features)
+            self.assertEqual(self.window.accounts_table.rowCount(),4)
+            self.window.open_process(1);self.events()
+            self.assertIsNone(self.window.archive_task_button)
+
+    def test_empty_space_can_be_edited_and_deleted_from_ui(self):
+        w=self.window;w.administration()
+        def fill_new():
+            dialog=self.app.activeModalWidget();dialog.findChildren(QLineEdit)[0].setText('Espace de contrôle')
+            from PySide6.QtWidgets import QTextEdit
+            dialog.findChildren(QTextEdit)[0].setPlainText('Espace fictif sans données.');dialog.save()
+        QTimer.singleShot(0,fill_new);w.new_process();self.events()
+        pid=w.pid;self.assertEqual(w.detail['process']['title'],'Espace de contrôle')
+        def fill_edit():
+            dialog=self.app.activeModalWidget();dialog.findChildren(QLineEdit)[0].setText('Nom corrigé');dialog.save()
+        QTimer.singleShot(0,fill_edit);w.edit_process();self.events()
+        self.assertEqual(w.detail['process']['title'],'Nom corrigé')
+        # Une modification constitue une activité : suppression refusée, archivage proposé.
+        with patch.object(w,'confirm',return_value=True),self.assertRaises(Error):w.delete_process()
+        with patch.object(w,'confirm',return_value=True):w.archive_process(True)
+        self.assertTrue(w.detail['process']['archived']);self.assertFalse(w.detail['manager'])
+        self.assertTrue(w.detail['can_manage']);self.assertEqual(w.pid,pid)
+
+    def test_revoked_session_in_task_form_clears_private_navigation(self):
+        from widgets import TaskForm
+        bruno=Client(self.api.address);bruno.login('bruno','Demo-2026!')
+        w=self.window;w.api=bruno;w.session();w.open_process(1)
+        form=TaskForm(bruno,w.detail,next(t for t in w.detail['tasks'] if t['id']==2),w)
+        self.store.reset_password(self.api.token,3,{'password':'Provisoire-bruno-2026'})
+        form.save();self.events()
+        self.assertIsNone(bruno.user);self.assertEqual(w._view,('home',));self.assertIsNone(w.detail)
+        w.select_task(2);self.assertFalse(w.back_button.isEnabled())
+        form.deleteLater()
+
+    def test_cancel_required_password_offline_still_clears_session(self):
+        original=self.api.request
+        def offline_logout(path,data=None):
+            if path=='/logout':raise Error('Réseau indisponible',503)
+            return original(path,data)
+        with patch('ui.PasswordChange.exec',return_value=QDialog.Rejected),patch.object(self.api,'request',side_effect=offline_logout):
+            self.assertFalse(self.window.change_password(required=True))
+        self.assertIsNone(self.api.user);self.assertEqual(self.window._history,[])
+
+    def test_small_window_calendar_has_scroll_instead_of_overlap(self):
+        w=self.window;w.open_process(1)
+        for width,height in [(1120,700),(1280,800)]:
+            w.resize(width,height);self.events()
+            self.assertGreaterEqual(w.gantt.summary.geometry().top(),w.gantt.view.geometry().bottom())
+            self.assertGreater(w.gantt.view.viewport().height(),w.gantt.view.HEADER+40)
+            self.assertGreater(w.planning_scroll.verticalScrollBar().maximum(),0)
+
+
+if __name__=='__main__':unittest.main()

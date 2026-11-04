@@ -72,9 +72,10 @@ class ReminderService:
             return {'count': 0, 'mode': config.mode}
         count = 0
         with self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
             for t in c.execute('''SELECT t.*,u.email,u.name,p.title AS process_title FROM tasks t
               JOIN users u ON u.id=t.assignee JOIN processes p ON p.id=t.pid
-              WHERE t.status NOT IN ('Terminée','Annulée') AND
+              WHERE t.status NOT IN ('Terminée','Annulée') AND t.archived=0 AND p.archived=0 AND u.active=1 AND
               (u.admin=1 OR p.owner_id=u.id OR EXISTS(SELECT 1 FROM members m WHERE m.pid=t.pid AND m.uid=u.id))''').fetchall():
                 days = (date.fromisoformat(t['end']) - now.date()).days
                 if days > t['reminder_days']:
@@ -105,9 +106,9 @@ class ReminderService:
 
     def valid(self, c, row, today):
         config = self.config
-        t = c.execute('''SELECT t.*,u.email,u.admin,p.owner_id FROM tasks t JOIN users u ON u.id=t.assignee
+        t = c.execute('''SELECT t.*,u.email,u.admin,u.active,p.owner_id,p.archived AS process_archived FROM tasks t JOIN users u ON u.id=t.assignee
                          JOIN processes p ON p.id=t.pid WHERE t.id=?''', (row['tid'],)).fetchone()
-        if (not t or row['day'] != today or row['mode'] != config.mode or row['sender'] != config.sender
+        if (not t or not t['active'] or t['archived'] or t['process_archived'] or row['day'] != today or row['mode'] != config.mode or row['sender'] != config.sender
                 or t['status'] in ('Terminée', 'Annulée') or t['assignee'] != row['uid'] or t['end'] != row['due']
                 or t['email'].strip() != row['original_recipient']
                 or (date.fromisoformat(t['end']) - date.fromisoformat(today)).days > t['reminder_days']):

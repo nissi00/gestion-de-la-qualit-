@@ -56,7 +56,7 @@ def package_release(client_dir, launcher_exe, publisher_exe, server_dir, output,
             'Toolhub doit lancer TechProcessDemarrer.exe, pas le programme en cache.\n'
             'Le premier lanceur remplace une fois votre ancien raccourci.\n'
             'Les données existantes restent hors des dossiers de versions.\n', encoding='utf-8')
-        for name in ('UPDATE_AUTOMATIQUE.md', 'GUIDE_TECHNIQUE.md', 'MAIL_MICROSOFT365.md'):
+        for name in ('UPDATE_AUTOMATIQUE.md', 'GUIDE_TECHNIQUE.md', 'MAIL_MICROSOFT365.md', 'MAIL_OUTLOOK.md'):
             if (ROOT / name).is_file():
                 shutil.copy2(ROOT / name, initial / name)
         zip_directory(initial, output / f'TechProcess-Installation-{version}.zip')
@@ -83,11 +83,13 @@ def build(version, output):
         jobs = [('TechProcess', 'app.py', '--onedir', '--windowed'),
                 ('TechProcessServeur', 'app.py', '--onedir', '--console'),
                 ('TechProcessDemarrer', 'launcher.py', '--onefile', '--windowed'),
-                ('TechProcessPublication', 'publisher.py', '--onefile', '--console')]
+                ('TechProcessPublication', 'publisher.py', '--onefile', '--console'),
+                ('TechProcessOutlook', 'outlook_agent.py', '--onefile', '--windowed')]
         for name, entry, mode, console in jobs:
             subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', mode, console,
                 '--name', name, '--distpath', str(dist), '--workpath', str(Path(tmp) / 'work' / name),
                 '--specpath', str(specs), str(stage / entry)], cwd=stage, check=True)
+        shutil.copy2(dist / 'TechProcessOutlook.exe', dist / 'TechProcessServeur' / 'TechProcessOutlook.exe')
         package_release(dist / 'TechProcess', dist / 'TechProcessDemarrer.exe', dist / 'TechProcessPublication.exe',
                         dist / 'TechProcessServeur', output, version)
     print(f'Paquets Windows prêts : {output}')

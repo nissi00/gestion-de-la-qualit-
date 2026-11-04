@@ -88,6 +88,8 @@ def main():
         with zipfile.ZipFile(output / f'TechProcess-Serveur-{version}.zip') as archive:
             archive.extractall(server_dir)
         server = server_dir / 'TechProcessServeur.exe'
+        agent_result=root/'outlook-agent-check.json'
+        assert run_checked([server_dir/'TechProcessOutlook.exe','--self-test',agent_result],agent_result)['version']==version
         server_data = root / 'server-mail-status-data'
         server_result = root / 'server-check.json'
         assert run_checked([server, '--check-installation', server_result, '--data-dir', server_data], server_result) == {

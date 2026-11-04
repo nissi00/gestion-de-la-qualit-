@@ -28,6 +28,8 @@ def main():
     p.add_argument('--init-admin',action='store_true')
     mail_commands=p.add_mutually_exclusive_group()
     mail_commands.add_argument('--configure-mail',action='store_true',help='Configurer Microsoft 365 localement, sans envoyer')
+    mail_commands.add_argument('--configure-outlook',action='store_true',help='Configurer l’agent Outlook classique local')
+    mail_commands.add_argument('--install-outlook-task',action='store_true',help='Installer l’agent dans la session Windows connectée')
     mail_commands.add_argument('--test-mail',action='store_true',help='Envoyer un contrôle après confirmation locale')
     mail_commands.add_argument('--mail-status',action='store_true',help='Afficher le mode mail, sans secret')
     p.add_argument('--check-installation', type=Path, help='Contrôle interne sans ouverture de données')
@@ -45,7 +47,7 @@ def main():
         args.check_installation.parent.mkdir(parents=True, exist_ok=True)
         args.check_installation.write_text(json.dumps(result), encoding='utf-8')
         return code
-    mail_command=args.configure_mail or args.test_mail or args.mail_status
+    mail_command=args.configure_mail or args.configure_outlook or args.install_outlook_task or args.test_mail or args.mail_status
     if mail_command and (args.server or args.demo or args.serve or args.init_admin):
         p.error('Les commandes mail sont des commandes locales séparées de --serve et --demo.')
     if args.server and (args.serve or args.demo or args.init_admin):
@@ -57,7 +59,11 @@ def main():
     service=None
     try:
         if mail_command:
-            if args.configure_mail:configure(directory)
+            if args.configure_mail or args.configure_outlook:configure(directory,outlook=args.configure_outlook)
+            elif args.install_outlook_task:
+                from outlook_agent import install_task
+                if getattr(sys,'frozen',False):install_task(Path(sys.executable).with_name('TechProcessOutlook.exe'),directory)
+                else:install_task(sys.executable,directory,[Path(__file__).with_name('outlook_agent.py')])
             elif args.test_mail:send_test(load_config(directory))
             else:print(json.dumps(load_config(directory).public(),ensure_ascii=False,indent=2))
             return 0

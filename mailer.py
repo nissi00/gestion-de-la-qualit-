@@ -5,6 +5,7 @@ import getpass
 import json
 import os
 import re
+import secrets
 import subprocess
 import time
 import uuid
@@ -39,27 +40,35 @@ class MailConfig:
     secret: str = field(default='', repr=False)
     secret_file: str = ''
     error: str = ''
+    provider: str = 'graph'
+    agent_port: int = 8765
+    agent_ca_file: str = ''
 
     def validate(self):
         if any(not isinstance(getattr(self, name), str) for name in
-               ('mode', 'tenant', 'client', 'sender', 'test_recipient', 'secret', 'secret_file', 'error')):
+               ('mode', 'tenant', 'client', 'sender', 'test_recipient', 'secret', 'secret_file', 'error', 'provider', 'agent_ca_file')):
             raise ValueError('Les paramètres Microsoft 365 doivent être du texte.')
         if self.mode not in ('simulation', 'test', 'live'):
             raise ValueError('Mode attendu : simulation, test ou live.')
+        if self.provider not in ('graph', 'outlook') or type(self.agent_port) is not int or not 1 <= self.agent_port <= 65535:
+            raise ValueError('Fournisseur mail ou port de l’agent invalide.')
         if type(self.hour) is not int or not 0 <= self.hour <= 23:
             raise ValueError('L’heure des rappels doit être comprise entre 0 et 23.')
         if self.mode != 'simulation':
-            uuid.UUID(self.tenant); uuid.UUID(self.client)
+            if self.provider == 'graph':
+                uuid.UUID(self.tenant); uuid.UUID(self.client)
             self.sender = email(self.sender)
             if not self.secret:
-                raise ValueError('Le secret Microsoft 365 est absent.')
+                raise ValueError('Le secret de connexion mail est absent.')
+            if self.provider=='outlook' and len(self.secret)<32:
+                raise ValueError('La clé locale de l’agent Outlook est invalide.')
             if self.mode == 'test':
                 self.test_recipient = email(self.test_recipient)
         return self
 
     def public(self):
         return dict(mode=self.mode, sender=self.sender, test_recipient=self.test_recipient,
-                    ready=not self.error, error=self.error, hour=self.hour)
+                    ready=not self.error, error=self.error, hour=self.hour, provider=self.provider)
 
 
 def crypt_secret(raw, decrypt=False):
@@ -144,9 +153,9 @@ def load_config(directory):
         return MailConfig(mode='error', error='Configuration mail indisponible ou invalide. Relancez --configure-mail sur le serveur.')
 
 
-def worker_lock(directory):
+def worker_lock(directory, filename='mail-worker.lock'):
     """Un seul serveur ou configurateur à la fois, y compris entre processus."""
-    guard = (Path(directory) / 'mail-worker.lock').open('a+b')
+    guard = (Path(directory) / filename).open('a+b')
     try:
         if os.name == 'nt':
             import msvcrt
@@ -164,24 +173,34 @@ def worker_lock(directory):
     return guard
 
 
-def configure(directory):
+def configure(directory, outlook=False):
     with worker_lock(directory):
-        return _configure(directory)
+        return _configure(directory, outlook)
 
 
-def _configure(directory):
+def _configure(directory, outlook=False):
     """Configuration uniquement locale ; aucune requête Microsoft ni envoi implicite."""
-    print('Configuration Microsoft 365 — redémarrez ensuite TechProcess-Serveur.')
-    mode = input('Mode [simulation / test / live] (défaut : simulation) : ').strip() or 'simulation'
-    config = MailConfig(mode=mode)
+    print('Configuration Outlook classique' if outlook else 'Configuration Microsoft 365')
+    print('Redémarrez ensuite TechProcess-Serveur.')
+    mode = input('Mode [simulation / test / live] : ').strip() or ('test' if outlook else 'simulation')
+    config = MailConfig(mode=mode, provider='outlook' if outlook else 'graph')
     if mode != 'simulation':
-        config.tenant = input('ID du locataire Microsoft (tenant GUID) : ').strip()
-        config.client = input('ID de l’application Microsoft (client GUID) : ').strip()
+        if not outlook:
+            config.tenant = input('ID du locataire Microsoft (tenant GUID) : ').strip()
+            config.client = input('ID de l’application Microsoft (client GUID) : ').strip()
         config.sender = input('Adresse de votre boîte professionnelle : ').strip()
         if mode == 'test':
             config.test_recipient = input('Destinataire unique de TOUS les rappels de test : ').strip()
         config.hour = int(input('Heure locale des rappels [8] : ').strip() or '8')
-        config.secret = getpass.getpass('Secret de l’application Microsoft (saisie masquée, jamais votre mot de passe Outlook) : ')
+        if outlook:
+            config.agent_port = int(input('Port HTTPS du serveur local [8765] : ').strip() or '8765')
+            default_ca = str(Path(directory).resolve().parent / 'certificats' / 'autorite.crt')
+            config.agent_ca_file = input(f'Certificat de l’autorité [{default_ca}] : ').strip() or default_ca
+            if not Path(config.agent_ca_file).is_file():
+                raise ValueError('Certificat de l’autorité introuvable.')
+            config.secret = secrets.token_urlsafe(32)
+        else:
+            config.secret = getpass.getpass('Secret de l’application Microsoft (saisie masquée, jamais votre mot de passe Outlook) : ')
         config.validate()
         if mode == 'live' and input('Les responsables recevront des mails. Tapez ACTIVER pour confirmer : ').strip() != 'ACTIVER':
             raise ValueError('Activation annulée ; configuration précédente conservée.')
@@ -274,6 +293,8 @@ class GraphMailer:
 
 
 def send_test(config):
+    if config.provider == 'outlook':
+        raise ValueError('Pour Outlook, utilisez le mode test et lancez TechProcessOutlook.exe (voir MAIL_OUTLOOK.md).')
     if config.mode not in ('test', 'live') or config.error:
         raise ValueError('Configurez d’abord le mode test ou live.')
     recipient = config.test_recipient if config.mode == 'test' else config.sender

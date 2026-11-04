@@ -86,7 +86,11 @@ class Handler(BaseHTTPRequestHandler):
             s=self.server.store
             path=self.path
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'data_schema':DATA_SCHEMA,'api_version':SERVER_API}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API}
+            elif method=='POST' and path in ('/outlook/claim','/outlook/result'):
+                reminders=self.server.reminders
+                reminders.authorize_outlook(token,self.client_address[0])
+                result=reminders.claim_outlook() if path=='/outlook/claim' else reminders.finish_outlook(data)
             elif method=='GET' and path=='/cards':
                 result=s.cards()
             elif method=='POST' and path=='/login':

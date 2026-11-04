@@ -1,6 +1,8 @@
 """File persistante des rappels ; aucun ancien rappel simulé ne devient un mail."""
 from __future__ import annotations
 import threading
+import hmac
+import secrets
 from datetime import date, datetime
 from core import Error, stamp
 from mailer import MailConfig, GraphMailer, MailError, email, worker_lock
@@ -12,6 +14,7 @@ ACCEPTED = 'Accepté par Microsoft'
 FAILED = 'Échec'
 UNCERTAIN = 'Incertain'
 CANCELED = 'Annulé'
+OUTLOOK_ACCEPTED = 'Remis à Outlook'
 
 
 class ReminderService:
@@ -19,10 +22,11 @@ class ReminderService:
         self.store, self.config = store, config or MailConfig()
         self.lock = threading.Lock()
         self.closed = False
+        self.agent_last_seen = ''
         if self.config.mode in ('test', 'live'):
             self.config.validate()
         self.guard = worker_lock(store.root)
-        self.mailer = mailer or (GraphMailer(self.config) if self.config.mode in ('test', 'live') else None)
+        self.mailer = mailer or (GraphMailer(self.config) if self.config.mode in ('test', 'live') and self.config.provider == 'graph' else None)
         with store.connect() as c:
             c.executescript('''CREATE TABLE IF NOT EXISTS mail_outbox(
               id INTEGER PRIMARY KEY, tid INTEGER NOT NULL REFERENCES tasks(id), uid INTEGER NOT NULL REFERENCES users(id),
@@ -31,7 +35,9 @@ class ReminderService:
               created TEXT NOT NULL, updated TEXT NOT NULL, dedup TEXT NOT NULL UNIQUE,
               status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt REAL NOT NULL DEFAULT 0,
               error TEXT NOT NULL DEFAULT '');
-              CREATE INDEX IF NOT EXISTS mail_outbox_pending ON mail_outbox(status,next_attempt);''')
+              CREATE INDEX IF NOT EXISTS mail_outbox_pending ON mail_outbox(status,next_attempt);
+              CREATE TABLE IF NOT EXISTS outlook_claims(outbox_id INTEGER PRIMARY KEY REFERENCES mail_outbox(id),
+                token TEXT NOT NULL,claimed_at REAL NOT NULL,finished INTEGER NOT NULL DEFAULT 0,result TEXT NOT NULL DEFAULT '');''')
             if self.guard:
                 # Le verrou interprocessus prouve qu’aucun autre worker n’utilise cette file.
                 c.execute('UPDATE mail_outbox SET status=?,error=?,updated=? WHERE status=?',
@@ -44,7 +50,7 @@ class ReminderService:
                 self.guard.close(); self.guard = None
 
     def summary(self):
-        return self.config.public()
+        return dict(self.config.public(),agent_last_seen=self.agent_last_seen)
 
     def deliveries(self):
         with self.store.connect() as c:
@@ -112,7 +118,7 @@ class ReminderService:
         return row['recipient'] == (config.test_recipient if config.mode == 'test' else t['email'].strip())
 
     def dispatch(self, now=None, stopping=None):
-        if self.config.mode not in ('test', 'live') or self.closed:
+        if self.config.mode not in ('test', 'live') or self.config.provider != 'graph' or self.closed:
             return
         if not self.lock.acquire(blocking=False):
             return
@@ -169,6 +175,64 @@ class ReminderService:
                               (status,error,next_attempt,stamp(),row['id']))
         finally:
             self.lock.release()
+
+    def authorize_outlook(self, token, peer):
+        if (peer not in ('127.0.0.1','::1') or self.config.provider != 'outlook'
+                or self.config.mode not in ('test','live') or not self.config.secret
+                or not hmac.compare_digest(token.encode(),self.config.secret.encode())):
+            raise Error('Agent Outlook local non autorisé.',403)
+        self.agent_last_seen = stamp()
+
+    def claim_outlook(self, now=None):
+        """Réserver durablement UNE entrée avant de la remettre à la session interactive."""
+        if self.config.provider != 'outlook' or self.config.mode not in ('test','live') or self.closed:
+            raise Error('Mode Outlook inactif.',409)
+        now = now or datetime.now().astimezone()
+        self.generate(now=now)
+        with self.lock, self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            epoch, today = now.timestamp(), str(now.date())
+            c.execute('''UPDATE mail_outbox SET status=?,error=?,updated=? WHERE status=? AND id IN
+                         (SELECT outbox_id FROM outlook_claims WHERE finished=0 AND claimed_at<?)''',
+                      (UNCERTAIN,'Agent interrompu : résultat incertain, aucune répétition automatique.',stamp(),SENDING,epoch-180))
+            for row in c.execute('SELECT * FROM mail_outbox WHERE status=?',(PENDING,)).fetchall():
+                if not self.valid(c,row,today):
+                    c.execute('UPDATE mail_outbox SET status=?,error=?,updated=? WHERE id=?',
+                              (CANCELED,'Rappel devenu sans objet avant remise à Outlook.',stamp(),row['id']))
+            if now.hour < self.config.hour or c.execute('SELECT 1 FROM mail_outbox WHERE status=?',(SENDING,)).fetchone():
+                return {'job':None}
+            row=c.execute('SELECT * FROM mail_outbox WHERE status=? ORDER BY id LIMIT 1',(PENDING,)).fetchone()
+            if row is None:
+                return {'job':None}
+            claim=secrets.token_urlsafe(32)
+            c.execute('INSERT INTO outlook_claims(outbox_id,token,claimed_at) VALUES(?,?,?)',(row['id'],claim,epoch))
+            c.execute('UPDATE mail_outbox SET status=?,attempts=attempts+1,updated=? WHERE id=?',(SENDING,stamp(),row['id']))
+            return {'job':dict(id=row['id'],claim=claim,recipient=row['recipient'],subject=row['subject'],body=row['body'],
+                               sender=self.config.sender,mode=self.config.mode,expires=epoch+60)}
+
+    def finish_outlook(self, data):
+        from core import number
+        ident=number(data.get('id'))
+        claim=data.get('claim','')
+        state=data.get('state')
+        states={'accepted':(OUTLOOK_ACCEPTED,''),
+                'failed':(FAILED,'Outlook indisponible, hors connexion, compte absent ou destinataire non résolu. Consultez le journal de l’agent.'),
+                'uncertain':(UNCERTAIN,'Résultat Outlook incertain. Vérifiez les éléments envoyés ; aucune répétition automatique.')}
+        if not isinstance(claim,str) or not isinstance(state,str) or state not in states:
+            raise Error('Résultat Outlook invalide.')
+        with self.lock,self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            row=c.execute('SELECT * FROM outlook_claims WHERE outbox_id=?',(ident,)).fetchone()
+            if not row or not hmac.compare_digest(row['token'].encode(),claim.encode()):
+                raise Error('Réservation Outlook invalide.',403)
+            if row['finished']:
+                if row['result']!=state:
+                    raise Error('Ce résultat Outlook est déjà enregistré.',409)
+                return {'ok':True}
+            status,error=states[state]
+            c.execute('UPDATE mail_outbox SET status=?,error=?,updated=? WHERE id=?',(status,error,stamp(),ident))
+            c.execute('UPDATE outlook_claims SET finished=1,result=? WHERE outbox_id=?',(state,ident))
+            return {'ok':True}
 
     def tick(self, stopping=None):
         self.generate()

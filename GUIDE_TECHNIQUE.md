@@ -73,6 +73,8 @@ La procédure d'autorisation, les modes `simulation` / `test` / `live`, le contr
 
 ## Mise à jour manuelle du serveur
 
+Le mode Outlook classique est décrit dans [MAIL_OUTLOOK.md](MAIL_OUTLOOK.md). Il ajoute un agent de session Windows, distinct du serveur S4U, sans ouvrir SQLite depuis l’agent. Arrêter aussi la tâche `TechProcess-Outlook` avant tout remplacement du dossier serveur. Les confirmations de remise Outlook passent par des routes HTTPS exclusivement locales, avec clé dédiée protégée par Windows. `Remis à Outlook` ne signifie pas livré.
+
 Les clients passent par le lanceur automatique. Le serveur se met à jour séparément : arrêter le service et sa tâche de relance, sauvegarder base et documents, extraire un paquet serveur complet dans un nouveau dossier, adapter la cible de démarrage et redémarrer avec le même `--data-dir`, l'identité et les certificats. Conserver l'ancien dossier pour retour arrière. L'exécutable et `_internal` doivent rester issus du même paquet. Ne pas écraser le dossier des données. Vérifier ensuite connexion client, mode mail et réception de test avant de réactiver les relances réelles. Les étapes figurent dans [le guide mail](MAIL_MICROSOFT365.md#mettre-à-jour-le-service-central).
 
 ## Sauvegarde et restauration

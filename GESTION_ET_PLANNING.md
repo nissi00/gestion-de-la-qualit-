@@ -23,7 +23,7 @@ Les droits sont vérifiés côté serveur. Les rattachements d’espaces ne peuv
 
 ## Calendrier
 
-Le Gantt s’ouvre sur le mois courant, avec aujourd’hui visible. **Début / Fin → Appliquer** choisit une plage, y compris sans tâches. Les raccourcis **Ce mois**, **3 prochains mois**, **Tout le projet**, **Mois précédent/suivant** et **Aujourd’hui** facilitent la navigation.
+Le Gantt s’ouvre sur le mois courant, avec aujourd’hui visible. Les commandes **Début**, **Fin**, **Appliquer** et **Vue** sont alignées sur une seule ligne pour laisser davantage de hauteur au diagramme. **Début / Fin → Appliquer** choisit une plage, y compris sans tâches.
 
 La vue **Jour / Semaine / Mois** règle le niveau de détail. À vue identique, l’échelle ne rétrécit pas automatiquement quand la période s’allonge. Les noms restent fixes à gauche et les dates en haut ; les barres de défilement parcourent la grille. Les mois et années sont affichés, le trait orange marque aujourd’hui. Les tâches chevauchant la plage restent visibles ; des flèches indiquent les portions hors période. La période est limitée à 36 525 jours pour éviter une grille excessivement grande.
 

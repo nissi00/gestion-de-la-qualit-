@@ -92,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Error('Paramètres de consultation invalides.')
             archived=query.get('archived')==['1']
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives']}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry']}
             elif method=='POST' and path in ('/outlook/claim','/outlook/result'):
                 reminders=self.server.reminders
                 reminders.authorize_outlook(token,self.client_address[0])
@@ -135,6 +135,18 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.delete_process(token,int(m[1]))
             elif (m:=re.fullmatch(r'/processes/(\d+)/members',path)) and method=='POST':
                 result=s.members(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/quality',path)) and method=='GET':
+                result=s.quality.snapshot(token,int(m[1]))
+            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/documents',path)) and method=='POST':
+                result=s.quality.save_document(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/documents/(\d+)',path)) and method=='POST':
+                result=s.quality.save_document(token,int(m[1]),data,int(m[2]))
+            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/documents/(\d+)/revisions',path)) and method=='POST':
+                result=s.quality.revise_document(token,int(m[1]),int(m[2]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/settings',path)) and method=='POST':
+                result=s.quality.save_settings(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/import',path)) and method=='POST':
+                result=s.quality.import_register(token,int(m[1]),data)
             elif path=='/tasks' and method=='POST':
                 result=s.save_task(token,data)
             elif (m:=re.fullmatch(r'/tasks/(\d+)',path)) and method=='POST':

@@ -1,0 +1,507 @@
+"""Registre documentaire : métadonnées déclarées, sans fichiers ni circuit de validation.
+
+Les compteurs et les références sont communs à tous les espaces de la base.
+Une consultation ne persiste jamais les valeurs par défaut.
+"""
+from __future__ import annotations
+
+import calendar
+import json
+import re
+import sqlite3
+from datetime import date
+
+from core import Error, stamp
+
+
+STATUSES = ('En vigueur', 'En rédaction', 'En approbation', 'A réviser', 'Obsolète')
+CODE = re.compile(r'[A-Z0-9][A-Z0-9&_.]{0,31}\Z')
+MAX_ROWS = 5000
+MAX_NUMBER = 999999999
+FIELDS = ('doc_type', 'process_code', 'title', 'indice', 'effect_date', 'writer',
+          'approver', 'status', 'classification', 'location')
+LIMITS = {'title': 500, 'indice': 40, 'writer': 200, 'approver': 200,
+          'status': 80, 'classification': 80, 'location': 2000,
+          'nature': 500, 'reason': 500, 'actor_name': 200, 'reference': 100}
+
+
+def default_settings():
+    """Retourne des catalogues génériques indépendants, sans données nominatives."""
+    processes = [
+        ('PIL', 'Pilotage'), ('STR', 'Stratégie'), ('AMC', 'Amélioration continue'),
+        ('RSE', 'RSE'), ('SMQ', 'SMQ'),
+        ('CHIF', 'Chiffrage'), ('CON', 'Conception'), ('SIMU', 'Simulation'),
+        ('ETAG', 'Étalonnage Générateur'), ('FORM', 'Formation Externe'), ('VPC', 'Vente de produits catalogue'),
+        ('FAB', 'Fabrication'), ('LIV', 'Livraison'), ('ESS', 'Essai'),
+        ('MNTG', 'Montage'), ('ADM', 'Administratif / Finance'), ('QUA', 'Qualité'),
+        ('ACH', 'Achat'), ('RH', 'RH'), ('CPT', 'Comptabilité'),
+        ('COMM', 'Communication'), ('R&D', 'R&D'),
+        ('SI', 'Systèmes d’information')]
+    types = [('PO', 'Politique'), ('MA', 'Manuel'), ('PR', 'Procédure'),
+             ('IT', 'Instruction de Travail'), ('FOR', 'Formulaire / Trame'), ('REG', 'Registre'),
+             ('NTE', 'Note technique / calcul'), ('FTE', 'Fiche technique')]
+    return {'review_months': 36, 'catalogs': {
+        'processes': [dict(code=c, label=l) for c, l in processes],
+        'types': [dict(code=c, label=l) for c, l in types],
+        'statuses': list(STATUSES),
+        'classifications': ['Public', 'Interne', 'DR', 'Confidentiel'],
+        'reasons': ['Création', 'Révision', 'Revue périodique', 'Suite NC ou réclamation',
+                    'Suite audit', 'Évolution réglementaire ou normative',
+                    "Changement d'organisation", 'Changement de référence',
+                    'Mise en obsolescence'],
+        'people': []},
+        'cover': {key: '' for key in ('title', 'reference', 'indice', 'effect_date',
+                                     'classification', 'writer', 'approver')}}
+
+
+def next_index(value):
+    """Suggestion VBA : A…Z (Z → AA) ou entier ; les autres indices restent manuels."""
+    if not isinstance(value, str) or len(value) > 40:
+        return ''
+    value = value.strip().upper()
+    if re.fullmatch(r'[0-9]+', value):
+        return str(int(value) + 1)
+    if re.fullmatch(r'[A-Z]', value):
+        return 'AA' if value == 'Z' else chr(ord(value) + 1)
+    return ''
+
+
+def _object(value, label='données'):
+    if type(value) is not dict:
+        raise Error('Un objet est attendu pour les ' + label + '.')
+    return value
+
+
+def _string(value, key, required=False, limit=None):
+    limit = limit or LIMITS.get(key, 500)
+    if type(value) is not str or len(value) > limit or '\x00' in value:
+        raise Error(f'Le champ « {key} » doit être un texte de {limit} caractères maximum.')
+    value = value.strip()
+    if required and not value:
+        raise Error(f'Le champ « {key} » est obligatoire.')
+    return value
+
+
+def _integer(value, label, minimum=1, maximum=MAX_NUMBER):
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise Error(f'Le champ « {label} » doit être un entier entre {minimum} et {maximum}.')
+    return value
+
+
+def _date(value, key='effect_date', required=False):
+    value = _string(value, key, required, 10)
+    if value:
+        try:
+            if date.fromisoformat(value).isoformat() != value:
+                raise ValueError
+        except ValueError:
+            raise Error(f'Le champ « {key} » doit être une date ISO valide (AAAA-MM-JJ).')
+    return value
+
+
+def _code(value, key):
+    value = _string(value, key, True, 32)
+    if not CODE.fullmatch(value):
+        raise Error(f'Code « {key} » invalide (majuscules, chiffres, &, _ et . autorisés).')
+    return value
+
+
+def _reference(doc_type, process_code, number):
+    return f'{doc_type}-{process_code}-{number:03d}'
+
+
+def _parse_reference(value):
+    value = _string(value, 'reference', True)
+    parts = value.split('-')
+    if len(parts) != 3 or not re.fullmatch(r'[0-9]{3,9}', parts[2]):
+        raise Error('Une référence de la forme TYPE-PROCESSUS-001 est attendue.')
+    kind, process = _code(parts[0], 'doc_type'), _code(parts[1], 'process_code')
+    return value, kind, process, _integer(int(parts[2]), 'number')
+
+
+def _settings(data):
+    data = _object(data, 'paramètres')
+    months = _integer(data.get('review_months'), 'review_months', 1, 1200)
+    raw = _object(data.get('catalogs'), 'catalogues')
+    catalogs = {}
+    for key in ('processes', 'types'):
+        rows = raw.get(key)
+        if type(rows) is not list or not 1 <= len(rows) <= 200:
+            raise Error(f'Le catalogue « {key} » doit contenir entre 1 et 200 codes.')
+        items, seen = [], set()
+        for row in rows:
+            row = _object(row, key)
+            code = _code(row.get('code'), key)
+            if code in seen:
+                raise Error(f'Code dupliqué dans « {key} » : {code}.')
+            seen.add(code)
+            items.append({'code': code, 'label': _string(row.get('label'), 'label', True, 200)})
+        catalogs[key] = items
+    for key in ('statuses', 'classifications', 'reasons', 'people'):
+        rows = raw.get(key)
+        if type(rows) is not list or len(rows) > 500 or (key != 'people' and not rows):
+            raise Error(f'Catalogue « {key} » invalide (500 valeurs maximum).')
+        limit = 500 if key == 'reasons' else 80 if key == 'classifications' else 200
+        values = [_string(row, key, True, limit) for row in rows]
+        if len(values) != len(set(values)):
+            raise Error(f'Valeur dupliquée dans « {key} ».')
+        catalogs[key] = values
+    # Le cycle documentaire est celui du registre Excel : cinq états déclaratifs.
+    if set(catalogs['statuses']) != set(STATUSES):
+        raise Error('Le registre utilise les cinq statuts documentaires prédéfinis.')
+    cover_raw = _object(data.get('cover'), 'informations de couverture')
+    cover = {k: (_date(cover_raw.get(k, '')) if k == 'effect_date'
+                 else _string(cover_raw.get(k, ''), k))
+             for k in ('title', 'reference', 'indice', 'effect_date', 'classification', 'writer', 'approver')}
+    if cover['classification'] and cover['classification'] not in catalogs['classifications']:
+        raise Error('Classement de couverture absent du catalogue.')
+    return {'review_months': months, 'catalogs': catalogs, 'cover': cover}
+
+
+class QualityStore:
+    def __init__(self, store):
+        self.store = store
+        with store.connect() as c:
+            c.executescript('''
+                CREATE TABLE IF NOT EXISTS quality_settings(
+                    pid INTEGER PRIMARY KEY REFERENCES processes(id),data TEXT NOT NULL,updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS quality_documents(
+                    id INTEGER PRIMARY KEY,pid INTEGER NOT NULL REFERENCES processes(id),
+                    reference TEXT NOT NULL UNIQUE,doc_type TEXT NOT NULL,process_code TEXT NOT NULL,
+                    number INTEGER NOT NULL,title TEXT NOT NULL,indice TEXT NOT NULL,effect_date TEXT NOT NULL,
+                    writer TEXT NOT NULL,approver TEXT NOT NULL,status TEXT NOT NULL,classification TEXT NOT NULL,
+                    location TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,
+                    created_by INTEGER NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS quality_counters(
+                    doc_type TEXT NOT NULL,process_code TEXT NOT NULL,last_number INTEGER NOT NULL,
+                    PRIMARY KEY(doc_type,process_code));
+                CREATE TABLE IF NOT EXISTS quality_references(
+                    reference TEXT PRIMARY KEY,pid INTEGER NOT NULL REFERENCES processes(id),
+                    document_id INTEGER REFERENCES quality_documents(id),doc_type TEXT NOT NULL,
+                    process_code TEXT NOT NULL,number INTEGER NOT NULL,
+                    UNIQUE(doc_type,process_code,number));
+                CREATE TABLE IF NOT EXISTS quality_history(
+                    id INTEGER PRIMARY KEY,pid INTEGER NOT NULL REFERENCES processes(id),
+                    document_id INTEGER REFERENCES quality_documents(id),reference TEXT NOT NULL,
+                    old_reference TEXT NOT NULL DEFAULT '',indice TEXT NOT NULL,effect_date TEXT NOT NULL,
+                    nature TEXT NOT NULL,reason TEXT NOT NULL,writer TEXT NOT NULL,approver TEXT NOT NULL,
+                    actor_id INTEGER REFERENCES users(id),actor_name TEXT NOT NULL,
+                    created_at TEXT NOT NULL,old_snapshot TEXT NOT NULL DEFAULT '{}',
+                    title TEXT NOT NULL DEFAULT '');
+                CREATE INDEX IF NOT EXISTS quality_documents_pid ON quality_documents(pid);
+                CREATE INDEX IF NOT EXISTS quality_history_pid ON quality_history(pid);
+                CREATE INDEX IF NOT EXISTS quality_references_pid ON quality_references(pid);
+            ''')
+            c.execute('BEGIN IMMEDIATE')
+            if 'title' not in {row['name'] for row in c.execute('PRAGMA table_info(quality_history)')}:
+                c.execute("ALTER TABLE quality_history ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+
+    def _access(self, c, token, pid, write=False, manage=False):
+        _integer(pid, 'pid')
+        u = self.store.user(c, token)
+        p, manager = self.store.access(c, u, pid, manage)
+        if write and p['archived']:
+            raise Error('Cet espace est archivé. Restaurez-le avant de le modifier.', 409)
+        return u, p, manager
+
+    def _get_settings(self, c, pid):
+        row = c.execute('SELECT data FROM quality_settings WHERE pid=?', (pid,)).fetchone()
+        return json.loads(row['data']) if row else default_settings()
+
+    def _document(self, c, pid, did):
+        _integer(did, 'id')
+        row = c.execute('SELECT * FROM quality_documents WHERE id=? AND pid=?', (did, pid)).fetchone()
+        if not row:
+            raise Error('Fiche documentaire introuvable dans cet espace.', 404)
+        return dict(row)
+
+    def _metadata(self, data, settings, old=None):
+        data = _object(data)
+        values = {key: data.get(key, old[key] if old else ('En rédaction' if key == 'status' else ''))
+                  for key in FIELDS}
+        values['doc_type'] = _code(values['doc_type'], 'doc_type')
+        values['process_code'] = _code(values['process_code'], 'process_code')
+        for key in FIELDS:
+            if key in ('doc_type', 'process_code'):
+                continue
+            values[key] = _date(values[key]) if key == 'effect_date' else _string(values[key], key, key == 'title')
+        cat = settings['catalogs']
+        if values['doc_type'] not in {r['code'] for r in cat['types']}:
+            raise Error('Type documentaire absent du catalogue.')
+        if values['process_code'] not in {r['code'] for r in cat['processes']}:
+            raise Error('Code processus absent du catalogue.')
+        if values['status'] and values['status'] not in cat['statuses']:
+            raise Error('Statut documentaire absent du catalogue.')
+        if values['classification'] and values['classification'] not in cat['classifications']:
+            raise Error('Classement absent du catalogue.')
+        return values
+
+    @staticmethod
+    def _version(data, old):
+        version = _integer(data.get('version'), 'version')
+        if version != old['version']:
+            raise Error('Cette fiche a été modifiée. Rechargez-la avant de réessayer.', 409)
+
+    @staticmethod
+    def _render(doc, settings):
+        result = dict(doc)
+        result['review_date'], result['review_alert'] = '', ''
+        if doc['status'] in ('En vigueur', 'A réviser') and doc['effect_date']:
+            original = date.fromisoformat(doc['effect_date'])
+            offset = original.year * 12 + original.month - 1 + settings['review_months']
+            year, month = divmod(offset, 12)
+            month += 1
+            if year > 9999:
+                raise Error('La date de prochaine revue dépasse la plage des dates autorisées.')
+            review = date(year, month, min(original.day, calendar.monthrange(year, month)[1]))
+            days = (review - date.today()).days
+            result['review_date'] = review.isoformat()
+            result['review_alert'] = 'En retard' if days < 0 else '< 3 mois' if days <= 90 else 'OK'
+        return result
+
+    def _next(self, c, kind, process):
+        row = c.execute('SELECT last_number FROM quality_counters WHERE doc_type=? AND process_code=?',
+                        (kind, process)).fetchone()
+        return (row[0] if row else 0) + 1
+
+    def _reserve(self, c, pid, reference, did=None):
+        reference, kind, process, n = _parse_reference(reference)
+        row = c.execute('SELECT * FROM quality_references WHERE reference=?', (reference,)).fetchone()
+        if row:
+            if row['pid'] != pid or (row['document_id'] is not None and did is not None and row['document_id'] != did):
+                raise Error('Cette référence est déjà réservée dans l’entreprise.', 409)
+            if did is not None and row['document_id'] is None:
+                c.execute('UPDATE quality_references SET document_id=? WHERE reference=?', (did, reference))
+        else:
+            try:
+                c.execute('INSERT INTO quality_references(reference,pid,document_id,doc_type,process_code,number) VALUES(?,?,?,?,?,?)',
+                          (reference, pid, did, kind, process, n))
+            except sqlite3.IntegrityError:
+                raise Error('Cette référence ou ce numéro est déjà réservé dans l’entreprise.', 409)
+        c.execute('''INSERT INTO quality_counters(doc_type,process_code,last_number) VALUES(?,?,?)
+                     ON CONFLICT(doc_type,process_code) DO UPDATE SET last_number=MAX(last_number,excluded.last_number)''',
+                  (kind, process, n))
+
+    def _history(self, c, pid, did, data, actor_id, actor_name, old=None):
+        c.execute('''INSERT INTO quality_history(pid,document_id,reference,old_reference,indice,effect_date,
+                      nature,reason,writer,approver,actor_id,actor_name,created_at,old_snapshot,title)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                  (pid, did, data['reference'], data.get('old_reference', ''), data['indice'], data['effect_date'],
+                   data['nature'], data['reason'], data['writer'], data['approver'], actor_id, actor_name,
+                   data.get('created_at') or stamp(), json.dumps(old or {}, ensure_ascii=False),
+                   data.get('title', old.get('title', '') if old else '')))
+
+    def snapshot(self, token, pid):
+        """Lecture seule. stats : total, by_status, overdue, due_soon, in_force, obsolete.
+
+        overdue/due_soon comptent exclusivement les alertes « En retard »/« < 3 mois ».
+        next_numbers contient toutes les combinaisons des catalogues type/processus.
+        L'historique est du plus récent au plus ancien, old_snapshot est un objet JSON.
+        Son titre est celui de la fiche actuelle, ou le titre source si elle est orpheline.
+        """
+        with self.store.connect() as c:
+            # Une même vue SQLite pour les fiches, compteurs et paramètres.
+            c.execute('BEGIN')
+            _, p, manager = self._access(c, token, pid)
+            settings = self._get_settings(c, pid)
+            docs = [self._render(dict(row), settings) for row in c.execute(
+                'SELECT * FROM quality_documents WHERE pid=? ORDER BY reference,id', (pid,))]
+            titles = {doc['id']: doc['title'] for doc in docs}
+            history = []
+            for row in c.execute('SELECT * FROM quality_history WHERE pid=? ORDER BY id DESC', (pid,)):
+                item = dict(row)
+                item['old_snapshot'] = json.loads(item['old_snapshot'])
+                item['title'] = titles.get(item['document_id']) or item['title']
+                history.append(item)
+            by_status = {key: 0 for key in settings['catalogs']['statuses']}
+            for doc in docs:
+                by_status[doc['status']] = by_status.get(doc['status'], 0) + 1
+            numbers = []
+            for kind in settings['catalogs']['types']:
+                for process in settings['catalogs']['processes']:
+                    n = self._next(c, kind['code'], process['code'])
+                    numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
+                                        reference=_reference(kind['code'], process['code'], n)))
+            return {'process': p, 'can_edit': not bool(p['archived']), 'can_manage': bool(manager),
+                    'documents': docs, 'history': history, 'settings': settings, 'next_numbers': numbers,
+                    'stats': {'total': len(docs), 'by_status': by_status,
+                              'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
+                              'due_soon': sum(d['review_alert'] == '< 3 mois' for d in docs),
+                              'in_force': by_status.get('En vigueur', 0), 'obsolete': by_status.get('Obsolète', 0)}}
+
+    def save_document(self, token, pid, data, did=None):
+        with self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            u, _, _ = self._access(c, token, pid, write=True)
+            data = _object(data)
+            old = self._document(c, pid, did) if did is not None else None
+            if old:
+                self._version(data, old)
+            settings = self._get_settings(c, pid)
+            values = self._metadata(data, settings, old)
+            if old and values['indice'] != old['indice']:
+                raise Error('Utilisez la déclaration de révision pour changer l’indice.')
+            for key in ('number', 'reference'):
+                if key in data and (not old or type(data[key]) is not type(old[key]) or data[key] != old[key]):
+                    raise Error('Le numéro et la référence sont attribués automatiquement.')
+            changed_pair = bool(old and (values['doc_type'], values['process_code']) != (old['doc_type'], old['process_code']))
+            if 'confirm_reference_change' in data and type(data['confirm_reference_change']) is not bool:
+                raise Error('La confirmation de changement de référence doit être booléenne.')
+            if changed_pair and data.get('confirm_reference_change') is not True:
+                raise Error('Confirmez le changement de type/processus et l’attribution d’une nouvelle référence.', 409)
+            n = self._next(c, values['doc_type'], values['process_code']) if not old or changed_pair else old['number']
+            _integer(n, 'number')
+            reference = _reference(values['doc_type'], values['process_code'], n) if not old or changed_pair else old['reference']
+            now = stamp()
+            # Valide aussi le calcul de prochaine revue avant toute écriture.
+            self._render(values, settings)
+            if old:
+                c.execute('''UPDATE quality_documents SET reference=?,number=?,doc_type=?,process_code=?,title=?,indice=?,
+                             effect_date=?,writer=?,approver=?,status=?,classification=?,location=?,version=version+1,updated_at=?
+                             WHERE id=?''', (reference, n, *(values[k] for k in FIELDS), now, did))
+            else:
+                try:
+                    did = c.execute('''INSERT INTO quality_documents(pid,reference,number,doc_type,process_code,title,indice,
+                                      effect_date,writer,approver,status,classification,location,created_by,created_at,updated_at)
+                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                                    (pid, reference, n, *(values[k] for k in FIELDS), u['id'], now, now)).lastrowid
+                except sqlite3.IntegrityError:
+                    raise Error('Cette référence est déjà utilisée dans l’entreprise.', 409)
+            self._reserve(c, pid, reference, did)
+            if changed_pair:
+                self._history(c, pid, did, dict(reference=reference, old_reference=old['reference'],
+                              indice=values['indice'], effect_date=values['effect_date'], nature='Changement de référence',
+                              reason='Changement de référence' if 'Changement de référence' in settings['catalogs']['reasons'] else '',
+                              writer=values['writer'], approver=values['approver']),
+                              u['id'], u['name'], old)
+            self.store.audit(c, u['id'], pid, ('Modification de la fiche documentaire ' if old else 'Création de la fiche documentaire ') + reference)
+            doc = self._render(self._document(c, pid, did), settings)
+            return {'ok': True, 'id': did, 'reference': reference, 'version': doc['version'], 'document': doc}
+
+    def revise_document(self, token, pid, did, data):
+        with self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            u, _, _ = self._access(c, token, pid, write=True)
+            data = _object(data)
+            old = self._document(c, pid, did)
+            self._version(data, old)
+            settings = self._get_settings(c, pid)
+            required = ('indice', 'effect_date', 'status', 'nature', 'reason', 'writer', 'approver')
+            revision = {key: (_date(data.get(key), required=True) if key == 'effect_date'
+                              else _string(data.get(key), key, True)) for key in required}
+            revision['indice'] = _string(revision['indice'].upper(), 'indice', True)
+            if revision['indice'] == old['indice'].upper():
+                raise Error('Le nouvel indice doit être différent de l’indice actuel.')
+            if revision['reason'] not in settings['catalogs']['reasons']:
+                raise Error('Motif absent du catalogue.')
+            if revision['status'] not in settings['catalogs']['statuses']:
+                raise Error('Statut documentaire absent du catalogue.')
+            for key in ('reference', 'number', 'doc_type', 'process_code', 'title', 'classification', 'location'):
+                if key in data and (type(data[key]) is not type(old[key]) or data[key] != old[key]):
+                    raise Error('Une révision conserve la référence, le titre, le classement et le lien de la fiche.')
+            merged = self._metadata({**old, **{k: revision[k] for k in ('indice', 'effect_date', 'status', 'writer', 'approver')}}, settings)
+            self._render(merged, settings)
+            c.execute('''UPDATE quality_documents SET indice=?,effect_date=?,status=?,writer=?,approver=?,
+                         version=version+1,updated_at=? WHERE id=?''',
+                      (*(revision[k] for k in ('indice', 'effect_date', 'status', 'writer', 'approver')), stamp(), did))
+            self._history(c, pid, did, {**revision, 'reference': old['reference']}, u['id'], u['name'], old)
+            self.store.audit(c, u['id'], pid, 'Déclaration de révision documentaire ' + old['reference'] + ' — indice ' + revision['indice'])
+            doc = self._render(self._document(c, pid, did), settings)
+            return {'ok': True, 'id': did, 'reference': old['reference'], 'version': doc['version'], 'document': doc}
+
+    def _save_settings(self, c, pid, settings):
+        c.execute('''INSERT INTO quality_settings(pid,data,updated_at) VALUES(?,?,?)
+                     ON CONFLICT(pid) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at''',
+                  (pid, json.dumps(settings, ensure_ascii=False), stamp()))
+
+    def save_settings(self, token, pid, data):
+        with self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            u, _, _ = self._access(c, token, pid, write=True, manage=True)
+            settings = _settings(data)
+            catalogs = settings['catalogs']
+            for key, column in (('types', 'doc_type'), ('processes', 'process_code')):
+                allowed = {row['code'] for row in catalogs[key]}
+                used = {row[0] for row in c.execute(f'SELECT DISTINCT {column} FROM quality_references WHERE pid=?', (pid,))}
+                if not used <= allowed:
+                    raise Error('Impossible de supprimer un code déjà utilisé dans le registre.', 409)
+            classes = {r[0] for r in c.execute("SELECT DISTINCT classification FROM quality_documents WHERE pid=? AND classification<>''", (pid,))}
+            if not classes <= set(catalogs['classifications']):
+                raise Error('Impossible de supprimer un classement déjà utilisé dans le registre.', 409)
+            reasons = {r[0] for r in c.execute("SELECT DISTINCT reason FROM quality_history WHERE pid=? AND reason<>''", (pid,))}
+            if not reasons <= set(catalogs['reasons']):
+                raise Error('Impossible de supprimer un motif déjà utilisé dans l’historique.', 409)
+            for row in c.execute('SELECT * FROM quality_documents WHERE pid=?', (pid,)):
+                self._render(dict(row), settings)
+            self._save_settings(c, pid, settings)
+            self.store.audit(c, u['id'], pid, 'Mise à jour des paramètres du registre documentaire')
+            return {'ok': True, 'settings': settings}
+
+    def import_register(self, token, pid, data):
+        with self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            u, _, _ = self._access(c, token, pid, write=True, manage=True)
+            data = _object(data)
+            for table in ('quality_documents', 'quality_history', 'quality_references'):
+                if c.execute(f'SELECT 1 FROM {table} WHERE pid=? LIMIT 1', (pid,)).fetchone():
+                    raise Error('L’import exige un registre documentaire vide et ne remplace aucune donnée.', 409)
+            settings = _settings(data.get('settings'))
+            docs_raw, history_raw = data.get('documents'), data.get('history')
+            if type(docs_raw) is not list or type(history_raw) is not list or len(docs_raw) > MAX_ROWS or len(history_raw) > MAX_ROWS:
+                raise Error('L’import est limité à 5000 fiches et 5000 lignes historiques.')
+            docs, history, seen, numbers = [], [], set(), set()
+            types = {r['code'] for r in settings['catalogs']['types']}
+            processes = {r['code'] for r in settings['catalogs']['processes']}
+            for raw in docs_raw:
+                raw = _object(raw, 'fiches importées')
+                values = self._metadata(raw, settings)
+                n = _integer(raw.get('number'), 'number')
+                ref = raw.get('reference', _reference(values['doc_type'], values['process_code'], n))
+                ref, kind, process, parsed = _parse_reference(ref)
+                if (kind, process, parsed) != (values['doc_type'], values['process_code'], n):
+                    raise Error('La référence importée ne correspond pas au type, au processus et au numéro.')
+                if ref in seen or (kind, process, n) in numbers:
+                    raise Error('Référence ou numéro dupliqué dans les fiches importées.', 409)
+                seen.add(ref)
+                numbers.add((kind, process, n))
+                self._render(values, settings)
+                docs.append({**values, 'number': n, 'reference': ref})
+            for raw in history_raw:
+                raw = _object(raw, 'lignes historiques')
+                row = {key: _string(raw.get(key, ''), key) for key in ('title', 'indice', 'nature', 'reason', 'writer', 'approver', 'actor_name')}
+                row['effect_date'] = _date(raw.get('effect_date', ''))
+                row['reference'] = _parse_reference(raw.get('reference'))[0]
+                row['old_reference'] = _string(raw.get('old_reference', ''), 'reference')
+                for ref in (row['reference'], row['old_reference']):
+                    if ref:
+                        _, kind, process, _ = _parse_reference(ref)
+                        if kind not in types or process not in processes:
+                            raise Error('Un code de l’historique est absent des catalogues importés.')
+                if row['reason'] and row['reason'] not in settings['catalogs']['reasons']:
+                    raise Error('Un motif de l’historique est absent du catalogue importé.')
+                history.append(row)
+            # Les écritures suivantes restent dans la même transaction : tout conflit annule l’import.
+            self._save_settings(c, pid, settings)
+            links, now = {}, stamp()
+            for doc in docs:
+                try:
+                    did = c.execute('''INSERT INTO quality_documents(pid,reference,number,doc_type,process_code,title,indice,
+                                      effect_date,writer,approver,status,classification,location,created_by,created_at,updated_at)
+                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                                    (pid, doc['reference'], doc['number'], *(doc[k] for k in FIELDS), u['id'], now, now)).lastrowid
+                except sqlite3.IntegrityError:
+                    raise Error('Une référence importée est déjà utilisée dans l’entreprise.', 409)
+                self._reserve(c, pid, doc['reference'], did)
+                links[doc['reference']] = did
+            for row in history:
+                # Date de saisie de l'import, distincte de la date d'effet source.
+                row['created_at'] = now
+                did = links.get(row['reference']) or links.get(row['old_reference'])
+                self._reserve(c, pid, row['reference'], did)
+                if row['old_reference']:
+                    self._reserve(c, pid, row['old_reference'], did)
+                    if did:
+                        links[row['old_reference']] = did
+                self._history(c, pid, did, row, u['id'], 'Import Excel · ' + u['name'])
+            self.store.audit(c, u['id'], pid, f'Import du registre documentaire : {len(docs)} fiches, {len(history)} lignes historiques')
+            return {'ok': True, 'documents_imported': len(docs), 'history_imported': len(history)}

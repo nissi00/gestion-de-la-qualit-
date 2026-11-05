@@ -14,7 +14,7 @@ python -m pip install -r requirements.txt
 python app.py --demo
 ```
 
-Les sources `app.py`, `core.py`, `transport.py`, `mailer.py`, `reminder_service.py`, `widgets.py`, `ui.py`, `version.py` doivent rester ensemble. Le service seul utilise la bibliothèque standard et ne charge pas Qt.
+Les sources `app.py`, `core.py`, `transport.py`, `mailer.py`, `reminder_service.py`, `widgets.py`, `ui.py`, `calendar_view.py`, `quality.py`, `quality_excel.py`, `quality_ui.py`, `version.py` doivent rester ensemble. Le service seul utilise la bibliothèque standard et ne charge pas Qt. Le registre qualité ajoute des tables SQLite et nécessite donc une mise à jour du serveur avant utilisation ; voir [le guide du registre](REGISTRE_QUALITE.md).
 
 ## Architecture et réseau interne
 

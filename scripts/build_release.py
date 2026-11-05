@@ -56,7 +56,7 @@ def package_release(client_dir, launcher_exe, publisher_exe, server_dir, output,
             'Toolhub doit lancer TechProcessDemarrer.exe, pas le programme en cache.\n'
             'Le premier lanceur remplace une fois votre ancien raccourci.\n'
             'Les données existantes restent hors des dossiers de versions.\n', encoding='utf-8')
-        for name in ('UPDATE_AUTOMATIQUE.md', 'GUIDE_TECHNIQUE.md', 'MAIL_MICROSOFT365.md', 'MAIL_OUTLOOK.md', 'GESTION_ET_PLANNING.md'):
+        for name in ('UPDATE_AUTOMATIQUE.md', 'GUIDE_TECHNIQUE.md', 'MAIL_MICROSOFT365.md', 'MAIL_OUTLOOK.md', 'GESTION_ET_PLANNING.md', 'REGISTRE_QUALITE.md'):
             if (ROOT / name).is_file():
                 shutil.copy2(ROOT / name, initial / name)
         zip_directory(initial, output / f'TechProcess-Installation-{version}.zip')

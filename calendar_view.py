@@ -380,6 +380,11 @@ class CalendarPlanner(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(7)
+        # Garder les raccourcis et leurs connexions dans un conteneur masqué,
+        # sans réserver de hauteur dans le planning.
+        self.secondary_filters = QWidget(self)
+        secondary_layout = QVBoxLayout(self.secondary_filters)
+        secondary_layout.setContentsMargins(0, 0, 0, 0)
         navigation = QHBoxLayout()
         for text, callback in [('‹ Mois précédent', lambda: self.move_month(-1)),
                                ('Aujourd’hui', self.go_today), ('Mois suivant ›', lambda: self.move_month(1))]:
@@ -387,11 +392,7 @@ class CalendarPlanner(QWidget):
             button.clicked.connect(callback)
             navigation.addWidget(button)
         navigation.addStretch()
-        navigation.addWidget(QLabel('Vue'))
-        self.mode_box = QComboBox()
-        self.mode_box.addItems(SCALES)
-        navigation.addWidget(self.mode_box)
-        layout.addLayout(navigation)
+        secondary_layout.addLayout(navigation)
         dates = QHBoxLayout()
         self.start_edit, self.end_edit = QDateEdit(), QDateEdit()
         for title, editor in [('Début', self.start_edit), ('Fin', self.end_edit)]:
@@ -404,6 +405,10 @@ class CalendarPlanner(QWidget):
         apply_button = QPushButton('Appliquer')
         apply_button.clicked.connect(lambda: self.apply_range())
         dates.addWidget(apply_button)
+        dates.addWidget(QLabel('Vue'))
+        self.mode_box = QComboBox()
+        self.mode_box.addItems(SCALES)
+        dates.addWidget(self.mode_box)
         dates.addStretch()
         layout.addLayout(dates)
         presets = QHBoxLayout()
@@ -414,7 +419,9 @@ class CalendarPlanner(QWidget):
                 button.setToolTip('Le mois courant et les deux mois suivants.')
             presets.addWidget(button)
         presets.addStretch()
-        layout.addLayout(presets)
+        secondary_layout.addLayout(presets)
+        layout.addWidget(self.secondary_filters)
+        self.secondary_filters.hide()
         self.range_error = QLabel()
         self.range_error.setObjectName('error')
         self.range_error.setWordWrap(True)

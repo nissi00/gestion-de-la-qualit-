@@ -94,6 +94,8 @@ class Store:
                         c.execute(f'ALTER TABLE {table} ADD COLUMN {name} {definition}')
         if demo:
             self.seed()
+        from quality import QualityStore
+        self.quality = QualityStore(self)
 
     @contextmanager
     def connect(self):
@@ -363,7 +365,8 @@ class Store:
                 raise Error('Compte introuvable.',404)
             if uid==u['id']:
                 raise Error('Vous ne pouvez pas supprimer votre propre compte.',409)
-            references=[('processes','owner_id'),('members','uid'),('tasks','assignee'),('documents','author'),('comments','author'),('audit','uid')]
+            references=[('processes','owner_id'),('members','uid'),('tasks','assignee'),('documents','author'),('comments','author'),('audit','uid'),
+                        ('quality_documents','created_by'),('quality_history','actor_id')]
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_outbox'").fetchone():
                 references.append(('mail_outbox','uid'))
             if any(c.execute(f'SELECT 1 FROM {table} WHERE {column}=?',(uid,)).fetchone() for table,column in references):
@@ -487,7 +490,9 @@ class Store:
             p,manager=self.access(c,u,pid)
             if not manager:
                 raise Error('Réservé au coordinateur et à l’administration.',403)
-            if c.execute('SELECT 1 FROM processes WHERE parent_id=?',(pid,)).fetchone() or c.execute(
+            quality_activity=any(c.execute(f'SELECT 1 FROM {table} WHERE pid=?',(pid,)).fetchone()
+                                 for table in ('quality_settings','quality_documents','quality_history','quality_references'))
+            if quality_activity or c.execute('SELECT 1 FROM processes WHERE parent_id=?',(pid,)).fetchone() or c.execute(
                     'SELECT 1 FROM tasks WHERE pid=?',(pid,)).fetchone() or c.execute(
                     "SELECT 1 FROM audit WHERE pid=? AND action<>'Création de l’espace'",(pid,)).fetchone():
                 raise Error('Cet espace possède des enfants ou une activité. Archivez-le plutôt que de le supprimer.',409)

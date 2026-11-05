@@ -21,7 +21,8 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry'} if demo else set()
+        self.quality_panel=None
         self.temp=tempfile.TemporaryDirectory(prefix='tech-process-')
         self.setWindowTitle('Tech Process — Tech Systèmes');self.setMinimumSize(1120,700);self.resize(1536,960);self.setStyleSheet(STYLE)
         body=QWidget();base=QHBoxLayout(body);base.setContentsMargins(0,0,0,0);base.setSpacing(0);self.setCentralWidget(body)
@@ -127,6 +128,7 @@ class MainWindow(QMainWindow):
             state=dict(search=self.search.text(),kind=self.type_filter.currentText(),archives=self.home_archives.isChecked(),scroll=self.home_scroll.verticalScrollBar().value())
         elif self._view[0]=='process':
             state=dict(calendar=self.gantt.get_state(),tid=self.tid,all_docs=self.all_docs.isChecked(),archives=self.include_archives.isChecked(),splitter=self.process_splitter.sizes(),planning_scroll=self.planning_scroll.verticalScrollBar().value())
+            if self.quality_panel is not None:state['quality']=self.quality_panel.get_state()
         if self._tabs is not None:
             state['tab']=self._tabs.currentIndex();state['tables']=[]
             for widget in self._tabs.findChildren(QTableWidget):
@@ -171,6 +173,7 @@ class MainWindow(QMainWindow):
 
     def page(self,nav='home'):
         self._tabs=None
+        self.quality_panel=None
         while self.content.count():
             item=self.content.takeAt(0)
             if item.widget():item.widget().hide();item.widget().deleteLater()
@@ -289,6 +292,15 @@ class MainWindow(QMainWindow):
         for child in [c for c in self.cards if c['parent_id']==pid]:tl.addWidget(button('Sous-espace · '+child['title']+' →',self.action(self.open_process,child['id'])))
         tabs.addTab(team,f"Équipe et sous-espaces ({len(detail['members'])})")
         tabs.addTab(table(['Date','Auteur','Action'],[(moment(a['created']),a['author'],a['action']) for a in detail['audit']]),'Historique')
+        if 'quality_registry' in self.server_features:
+            from quality_ui import QualityPanel
+            self.quality_panel=QualityPanel(self.api,pid,self)
+            if state.get('quality'):self.quality_panel.restore_state(state['quality'])
+            tabs.addTab(self.quality_panel,'Registre qualité')
+        else:
+            quality_notice=QWidget();quality_layout=QVBoxLayout(quality_notice)
+            quality_layout.addWidget(label('Le serveur central doit être mis à jour pour activer le registre documentaire qualité.','note',True))
+            quality_layout.addStretch();tabs.addTab(quality_notice,'Registre qualité')
         layout.addWidget(tabs,1);self.restore_tab(tabs,state)
         if state.get('calendar'):self.gantt.restore_state(state['calendar'])
         focused=next((t for t in tasks if t['id']==focus_tid),None)

@@ -38,7 +38,7 @@ def main():
     if args.check_installation:
         try:
             import PySide6.QtWidgets
-            import ui, widgets
+            import ui, widgets, quality, quality_excel, quality_ui
             result = {'ok': True, 'version': APP_VERSION, 'data_schema': DATA_SCHEMA}
             code = 0
         except Exception as exc:

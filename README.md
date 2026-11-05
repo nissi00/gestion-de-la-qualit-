@@ -10,6 +10,7 @@ Application de bureau interne de gestion de projets et de processus qualité pou
 - Coordinateur et collaborateurs autorisés par espace ; connexion à l'ouverture des détails.
 - Session conservée jusqu'à la fermeture complète de l'application ou la déconnexion, avec une limite technique de 12 heures.
 - Planning Gantt natif avec tâches, responsables, dates, statuts, avancement et dépendances fin-début.
+- Registre documentaire qualité par espace : Liste Maître, révisions, historique, tableaux de bord et reprise du classeur Excel, sans dépôt des fichiers Word/PDF. Voir [le fonctionnement du registre](REGISTRE_QUALITE.md).
 - Calendrier borné et vues Jour/Semaine/Mois, défilement avec noms et dates fixes, navigation Retour conservant la vue.
 - Gestion des comptes, mots de passe provisoires et réinitialisation ; modification, archivage et suppression contrôlée des espaces et tâches.
 - Documents par tâche, indicateurs de pièces attendues, commentaires et historique des actions.

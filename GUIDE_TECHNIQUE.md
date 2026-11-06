@@ -18,6 +18,12 @@ Les sources `app.py`, `core.py`, `transport.py`, `mailer.py`, `reminder_service.
 
 ## Architecture et réseau interne
 
+Les modules `space_fields.py` et `space_ui.py` ajoutent la nature du projet, le numéro d’affaire, la date de début et la famille de processus. Les migrations SQLite ajoutent ces colonnes sans réécrire les tâches ni les documents. Les attributs clients sont exclus de la requête des cartes publiques. Les anciens projets sont internes et les familles ne sont pas imposées aux processus existants.
+
+Le logo global est stocké dans la table `branding`, donc inclus dans la sauvegarde SQLite existante. `/branding` exige une session pour la lecture et le rôle administrateur pour l’écriture, avec numéro de version contre les remplacements concurrents. L’interface normalise PNG/JPEG en PNG RGB/RGBA 8 bits ; le serveur valide séparément signature, dimensions, CRC et taille décompressée, sans charger Qt. Les capacités `space_details` et `branding` sont annoncées par `/health`.
+
+`planning_pdf.py` utilise QPdfWriter/QPainter déjà inclus dans PySide6, sans Office ni nouvelle bibliothèque. L’export est local, vectoriel, paginé et écrit via QSaveFile. Le client vérifie ses droits sur l’espace avant l’export, puis lit le logo. Les anciennes versions serveur restent utilisables : le formulaire masque les nouveaux champs et le PDF utilise le nom de l’entreprise. Une nouvelle version serveur est nécessaire pour enregistrer le logo et les attributs d’espace. Voir [le guide du planning](GESTION_ET_PLANNING.md).
+
 Interface native PySide6 sur les postes ; API JSON Python sur une machine centrale ; SQLite et documents sur le disque local de cette machine. Aucune page web, aucun hébergeur externe ni domaine public requis. Le démonstrateur lance le service sur `127.0.0.1`, sur un port libre. Le mode partagé lance un service distinct qui reste actif indépendamment des fenêtres des utilisateurs.
 
 Créer une installation séparée de la démonstration, sans `--demo`. Initialiser le premier compte sur le serveur :

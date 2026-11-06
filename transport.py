@@ -92,7 +92,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise Error('Paramètres de consultation invalides.')
             archived=query.get('archived')==['1']
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry']}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding']}
+            elif path=='/branding' and method=='GET':
+                result=s.get_branding(token)
+            elif path=='/branding' and method=='POST':
+                result=s.save_branding(token,data)
             elif method=='POST' and path in ('/outlook/claim','/outlook/result'):
                 reminders=self.server.reminders
                 reminders.authorize_outlook(token,self.client_address[0])

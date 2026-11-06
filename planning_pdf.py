@@ -167,6 +167,8 @@ def _calendar(painter, start, days, mode, day_width, rows):
             month_text = MONTHS[current.month - 1] + ' ' + str(current.year)
             if rect[2] > 20:
                 compact = QFontMetricsF(font(8, True)).horizontalAdvance(month_text) > rect[2]
+                if compact:
+                    rect = (rect[0]-2,rect[1],rect[2]+4,rect[3])
                 fitted = current.strftime('%m/%y') if compact else month_text
                 fitted = QFontMetricsF(font(7 if compact else 8, True)).elidedText(fitted, Qt.ElideRight, rect[2])
                 _text(painter, rect, fitted, 7 if compact else 8, True)

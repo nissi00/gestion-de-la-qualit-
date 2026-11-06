@@ -166,14 +166,17 @@ def _calendar(painter, start, days, mode, day_width, rows):
             rect = (x0 + month_start * day_width + 3, y0 + 2, (i - month_start + 1) * day_width - 6, 18)
             month_text = MONTHS[current.month - 1] + ' ' + str(current.year)
             if rect[2] > 20:
-                fitted = QFontMetricsF(font(8, True)).elidedText(month_text, Qt.ElideRight, rect[2])
-                _text(painter, rect, fitted, 8, True)
+                compact = QFontMetricsF(font(8, True)).horizontalAdvance(month_text) > rect[2]
+                fitted = current.strftime('%m/%y') if compact else month_text
+                fitted = QFontMetricsF(font(7 if compact else 8, True)).elidedText(fitted, Qt.ElideRight, rect[2])
+                _text(painter, rect, fitted, 7 if compact else 8, True)
             month_start = i + 1
-        tick = str(current.day) if mode == 'Jour' else current.strftime('%d/%m') if mode == 'Semaine' else str(current.day)
-        show = mode == 'Jour' or mode == 'Semaine' and current.weekday() == 0 or mode == 'Mois' and current.day in (1, 15)
+        short_week = mode == 'Semaine' and days < 7
+        tick = str(current.day) if mode == 'Jour' or short_week else current.strftime('%d/%m') if mode == 'Semaine' else str(current.day)
+        show = mode == 'Jour' or short_week or mode == 'Semaine' and current.weekday() == 0 or mode == 'Mois' and current.day in (1, 15)
         if show:
-            tick_width = day_width if mode == 'Jour' else min(43, width - i * day_width)
-            if tick_width >= 12:
+            tick_width = day_width if mode == 'Jour' or short_week else min(43, width - i * day_width)
+            if tick_width >= (8 if short_week else 12):
                 _text(painter, (x, y0 + 22, tick_width, 17), tick, 7, alignment=Qt.AlignCenter)
     _line(painter, MARGIN, y0 + HEADER_H, x0 + width, y0 + HEADER_H)
     _line(painter, x0, y0, x0, y0 + HEADER_H + height)
@@ -275,6 +278,7 @@ def export_pdf(output, data, branding=None):
             for rows in groups:
                 if page and not writer.newPage(): raise Error('Impossible d’ajouter une page au PDF.')
                 page += 1
+                painter.fillRect(QRectF(0,0,PAGE_W,PAGE_H),QColor('white'))
                 _header(painter, data, image, start, start + timedelta(days=days - 1), period_index,
                         len(periods), first_row, len(rows), page, total)
                 _calendar(painter, start, days, data.mode, day_width, rows)

@@ -113,7 +113,7 @@ class ManagementUITests(unittest.TestCase):
 
     def test_pdf_uses_applied_range_and_keeps_calendar_navigation(self):
         from PySide6.QtCore import QDate
-        from PySide6.QtPdf import QPdfDocument
+        from pdf_check import pdf_contents
         w=self.window;w.open_process(1);self.events()
         w.gantt.set_range(date(2026,1,1),date(2027,12,31),mode='Mois')
         # Les dates simplement saisies, sans « Appliquer », ne changent pas le PDF.
@@ -124,9 +124,8 @@ class ManagementUITests(unittest.TestCase):
                 patch.object(QMessageBox,'information'):
             w.export_planning_pdf()
         self.assertEqual(w.gantt.get_state(),before)
-        document=QPdfDocument(self.app);self.assertEqual(document.load(str(output)),QPdfDocument.Error.None_)
-        text=document.getAllText(0).text();self.assertIn('01/01/2026',text);self.assertIn('31/12/2027',text)
-        self.assertNotIn('01/01/2025',text);document.close();document.deleteLater()
+        _,text=pdf_contents(output);self.assertIn('01/01/2026',text);self.assertIn('31/12/2027',text)
+        self.assertNotIn('01/01/2025',text)
 
     def test_shared_logo_is_saved_from_admin_and_loaded_for_export(self):
         from PySide6.QtGui import QImage,QColor

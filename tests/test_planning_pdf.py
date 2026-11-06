@@ -16,6 +16,7 @@ try:
     from planning_pdf import snapshot, page_plan, export_pdf
     from space_ui import SpaceForm
     from branding_ui import normalize_logo
+    from pdf_check import loaded_pdf, pdf_contents
     QT_AVAILABLE = True
 except ModuleNotFoundError as exc:
     if not (exc.name or '').startswith(('PySide6', 'shiboken6')): raise
@@ -53,11 +54,7 @@ class PlanningPDFTests(unittest.TestCase):
                         exported_at=datetime(2026, 11, 6, 12, 0, tzinfo=timezone.utc))
 
     def read_pdf(self, path):
-        doc = QPdfDocument(self.app)
-        self.assertEqual(doc.load(str(path)), QPdfDocument.Error.None_)
-        text = '\n'.join(doc.getAllText(i).text() for i in range(doc.pageCount()))
-        count = doc.pageCount(); doc.close(); doc.deleteLater()
-        return count, text
+        return pdf_contents(path)
 
     def test_snapshot_filters_overlap_and_is_independent_of_later_edits(self):
         tasks = [task(1, end='2026-11-01'), task(2, start='2026-11-30'), task(3, start='2026-12-01')]
@@ -91,15 +88,18 @@ class PlanningPDFTests(unittest.TestCase):
         with self.assertRaisesRegex(Error, '500 pages'):
             export_pdf(path, self.data(start='2026-01-01', end='2125-12-31'))
         self.assertEqual(path.read_bytes(), original)
+        short = Path(self.temp.name) / 'trois-jours.pdf'
+        export_pdf(short,self.data(start='2027-01-13',end='2027-01-15',mode='Semaine'))
+        self.assertIn('01/27',self.read_pdf(short)[1])
 
     def test_logo_normalization_transparency_and_pdf_render(self):
         original = QImage(1200, 300, QImage.Format_RGBA8888); original.fill(QColor(0, 106, 123, 80))
         source = Path(self.temp.name) / 'logo.png'; original.save(str(source))
         logo = normalize_logo(source)
         path = Path(self.temp.name) / 'logo.pdf'; export_pdf(path, self.data([task(1)]), logo)
-        doc = QPdfDocument(self.app); doc.load(str(path))
-        image = doc.render(0, QSize(1120, 790)); self.assertFalse(image.isNull())
-        doc.close(); doc.deleteLater()
+        with loaded_pdf(path) as doc:
+            image = doc.render(0, QSize(1120, 790)); self.assertFalse(image.isNull())
+            self.assertEqual(image.pixelColor(0,0),QColor('white'))
         broken = Path(self.temp.name) / 'faux.png'; broken.write_bytes(b'not a png')
         with self.assertRaises(Error): normalize_logo(broken)
 

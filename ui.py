@@ -10,6 +10,7 @@ from core import Error
 from version import APP_VERSION
 from widgets import STYLE,label,button,panel,table,Login,TaskForm,Form,PasswordField,PasswordChange
 from calendar_view import CalendarPlanner,month_bounds
+from space_fields import space_caption
 
 
 def day(value):return date.fromisoformat(value).strftime('%d/%m/%Y')
@@ -21,7 +22,7 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives','quality_registry'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry','space_details','branding'} if demo else set()
         self.quality_panel=None
         self.temp=tempfile.TemporaryDirectory(prefix='tech-process-')
         self.setWindowTitle('Tech Process — Tech Systèmes');self.setMinimumSize(1120,700);self.resize(1536,960);self.setStyleSheet(STYLE)
@@ -259,7 +260,9 @@ class MainWindow(QMainWindow):
             actions.addWidget(button('Supprimer l’espace',self.action(self.delete_process)))
         pl.addLayout(actions)
         if p.get('archived'):pl.addWidget(label('ESPACE ARCHIVÉ · Consultation de l’historique et des documents en lecture seule.','note',True))
-        legend=QHBoxLayout();legend.addWidget(label('PLANNING GANTT','eyebrow'));legend.addStretch()
+        legend=QHBoxLayout();legend.addWidget(label('PLANNING GANTT','eyebrow'))
+        self.export_pdf_button=button('Exporter en PDF',self.action(self.export_planning_pdf));legend.addWidget(self.export_pdf_button)
+        legend.addStretch()
         for title,color in [('● En cours','#006a7b'),('● À faire','#426d95'),('● Terminée','#20948b'),('● Retard','#ce5860'),('! Document attendu','#c76d13')]:
             w=label(title);w.setStyleSheet(f'color:{color};font-size:11px;');legend.addWidget(w)
         pl.addLayout(legend);splitter=QSplitter(Qt.Horizontal)
@@ -285,7 +288,8 @@ class MainWindow(QMainWindow):
         self.planning_scroll=QScrollArea();self.planning_scroll.setWidgetResizable(True);self.planning_scroll.setWidget(planning)
         tabs.addTab(self.planning_scroll,'Planning et documents')
         team=QWidget();tl=QVBoxLayout(team);tl.setContentsMargins(18,18,18,18);tr=QHBoxLayout()
-        tr.addWidget(label('Les droits sont propres à cet espace, y compris pour ses sous-processus.','subtitle',True),1)
+        caption=space_caption(p) if 'space_details' in self.server_features else ''
+        tr.addWidget(label((caption+'\n' if caption else '')+'Les droits sont propres à cet espace, y compris pour ses sous-processus.','subtitle',True),1)
         if detail['manager']:tr.addWidget(button('Gérer les membres',self.action(self.manage_members),True))
         tl.addLayout(tr);tl.addWidget(table(['Nom','Adresse mail','Rôle dans cet espace'],[(m['name'],m['email'],'Coordinateur' if m['id']==p['owner_id'] else 'Collaborateur') for m in detail['members']]),1)
         if p['parent_id']:tl.addWidget(button('Ouvrir l’espace parent',self.action(self.open_process,p['parent_id'])))
@@ -443,21 +447,35 @@ class MainWindow(QMainWindow):
         self.process_form(self.detail['process'])
 
     def process_form(self,process=None):
-        d=Form('Modifier l’espace' if process else 'Créer un espace','La description apparaît sur une carte visible par tous : utilisez un texte non confidentiel.',self)
-        title=QLineEdit(process['title'] if process else '');kind=QComboBox();kind.addItems(['Projet','Processus qualité','Sous-processus']);desc=QTextEdit();desc.setMaximumHeight(100)
-        if process:kind.setCurrentText(process['kind']);desc.setPlainText(process['description'])
-        owner=QComboBox()
-        for u in self.api.request('/users'):
-            if u.get('active',1):owner.addItem(u['name'],u['id'])
-        if process:owner.setCurrentIndex(owner.findData(process['owner_id']))
-        parent=QComboBox();parent.addItem('Aucun — espace autonome',None)
-        for c in self.api.request('/cards'):
-            if not process or c['id']!=process['id']:parent.addItem(c['title'],c['id'])
-        if process:parent.setCurrentIndex(max(0,parent.findData(process['parent_id'])))
-        for name,w in [('Nom',title),('Type',kind),('Description publique',desc),('Coordinateur',owner),('Rattachement',parent)]:d.form.addRow(name,w)
-        def save():d.saved_id=self.api.request(f'/processes/{process["id"]}' if process else '/processes',dict(title=title.text(),kind=kind.currentText(),description=desc.toPlainText(),owner_id=owner.currentData(),parent_id=parent.currentData()))['id']
-        self.save_form(d,save)
+        from space_ui import SpaceForm
+        d=SpaceForm(self.api,process,'space_details' in self.server_features,self)
         if d.exec()==QDialog.Accepted:self.cards=self.api.request('/cards');self.tid=None;self.open_process(d.saved_id)
+
+    def export_planning_pdf(self):
+        from planning_pdf import snapshot,export_pdf,page_plan
+        # Capturer la plage réellement appliquée et toutes les lignes filtrées,
+        # indépendamment des barres de défilement et des dates saisies sans appliquer.
+        data=snapshot(self.detail['process'],self.gantt.tasks,self.gantt.start,self.gantt.end,
+                      self.gantt.mode_box.currentText(),today=self.gantt.view.today)
+        periods,groups,_=page_plan(data)
+        pages=len(periods)*len(groups)
+        if pages>20 and QMessageBox.question(self,'Export du planning',
+                f'Ce planning occupe {pages} pages. Continuer l’export ?',
+                QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
+        # Vérifie aussi la session et les droits actuels avant de sortir des données.
+        self.api.request(f'/processes/{self.pid}')
+        branding=self.api.request('/branding') if 'branding' in self.server_features else None
+        name=''.join(ch if ch.isalnum() or ch in ' -_' else '_' for ch in data.process['title'])[:90]
+        path,_=QFileDialog.getSaveFileName(self,'Exporter le planning en PDF',
+                    f'Planning-{name}-{data.start:%Y%m%d}-{data.end:%Y%m%d}.pdf','Document PDF (*.pdf)')
+        if not path:return
+        if not path.lower().endswith('.pdf'):
+            path+='.pdf'
+            if Path(path).exists() and QMessageBox.question(self,'Remplacer le PDF',
+                    'Ce fichier PDF existe déjà. Le remplacer ?',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
+        total=export_pdf(path,data,branding)
+        self.statusBar().showMessage(f'Planning PDF enregistré : {path} · {total} page(s)')
+        QMessageBox.information(self,'Export du planning',f'Le planning a été enregistré en PDF ({total} page(s)).\n\n{path}')
 
     def manage_members(self):
         d=Form('Gérer les membres','Les membres consultent cet espace et mettent à jour leurs propres tâches. Le coordinateur organise le planning.',self)
@@ -523,6 +541,13 @@ class MainWindow(QMainWindow):
         space_table.cellDoubleClicked.connect(lambda row,col:self.action(open_space,row,col)());sl.addWidget(space_table,1)
         sr=QHBoxLayout();sr.addStretch();sr.addWidget(button('+ Créer un espace',self.action(self.new_process),True));sl.addLayout(sr)
         tabs.addTab(spaces,'Espaces')
+        if 'branding' in self.server_features:
+            from branding_ui import BrandingPanel
+            self.branding_panel=BrandingPanel(self.api,self);tabs.addTab(self.branding_panel,'Logo des PDF')
+        else:
+            logo_notice=QWidget();logo_layout=QVBoxLayout(logo_notice)
+            logo_layout.addWidget(label('Mettez à jour le serveur pour configurer le logo commun des exports PDF.','note',True))
+            logo_layout.addStretch();tabs.addTab(logo_notice,'Logo des PDF')
         reminder=QWidget();rl=QVBoxLayout(reminder);rl.setContentsMargins(16,16,16,16);row=QHBoxLayout()
         schedule='\nVérification chaque minute : avant l’échéance, le jour même, puis une relance par jour de retard.'
         if mail.get('hour') is not None:

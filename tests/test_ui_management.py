@@ -111,6 +111,38 @@ class ManagementUITests(unittest.TestCase):
         self.assertIn('Espaces',captions);self.assertIn('Comptes',captions)
         self.assertEqual(self.window.selected_account()['username'],'admin')
 
+    def test_pdf_uses_applied_range_and_keeps_calendar_navigation(self):
+        from PySide6.QtCore import QDate
+        from PySide6.QtPdf import QPdfDocument
+        w=self.window;w.open_process(1);self.events()
+        w.gantt.set_range(date(2026,1,1),date(2027,12,31),mode='Mois')
+        # Les dates simplement saisies, sans « Appliquer », ne changent pas le PDF.
+        w.gantt.start_edit.setDate(QDate(2025,1,1))
+        w.gantt.view.horizontalScrollBar().setValue(100)
+        before=w.gantt.get_state();output=Path(self.tmp.name)/'planning.pdf'
+        with patch('ui.QFileDialog.getSaveFileName',return_value=(str(output),'Document PDF (*.pdf)')), \
+                patch.object(QMessageBox,'information'):
+            w.export_planning_pdf()
+        self.assertEqual(w.gantt.get_state(),before)
+        document=QPdfDocument(self.app);self.assertEqual(document.load(str(output)),QPdfDocument.Error.None_)
+        text=document.getAllText(0).text();self.assertIn('01/01/2026',text);self.assertIn('31/12/2027',text)
+        self.assertNotIn('01/01/2025',text);document.close();document.deleteLater()
+
+    def test_shared_logo_is_saved_from_admin_and_loaded_for_export(self):
+        from PySide6.QtGui import QImage,QColor
+        from branding_ui import normalize_logo
+        w=self.window;w.administration();self.events()
+        self.assertIn('Logo des PDF',[w._tabs.tabText(i) for i in range(w._tabs.count())])
+        image=QImage(400,100,QImage.Format_RGBA8888);image.fill(QColor('#006a7b'))
+        path=Path(self.tmp.name)/'logo.png';self.assertTrue(image.save(str(path)))
+        w.branding_panel.pending=normalize_logo(path);w.branding_panel.save()
+        self.assertEqual(self.api.request('/branding')['version'],1)
+        self.assertFalse(w.branding_panel.save_button.isEnabled())
+        w.resize(1120,700);w._tabs.setCurrentIndex(2);self.events()
+        # Le logo conserve sa hauteur et les commandes défilent au lieu de se superposer.
+        self.assertGreaterEqual(w.branding_panel.name.y(),w.branding_panel.preview.y()+w.branding_panel.preview.height())
+        self.assertGreaterEqual(w.branding_panel.save_button.y(),w.branding_panel.name.y()+w.branding_panel.name.height())
+
     def test_old_server_remains_usable_until_central_upgrade(self):
         original=self.api.request
         def old_server(path,data=None):

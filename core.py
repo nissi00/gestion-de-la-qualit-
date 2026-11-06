@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from mailer import email as validate_email
+from space_fields import SPACE_FIELDS, validate_space_fields
 
 
 class Error(Exception):
@@ -81,11 +82,15 @@ class Store:
                 subject TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,dedup TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'Simulé');
               CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,uid INTEGER REFERENCES users(id),pid INTEGER REFERENCES processes(id),
                 action TEXT NOT NULL,created TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS branding(id INTEGER PRIMARY KEY CHECK(id=1),name TEXT NOT NULL,
+                content TEXT NOT NULL,version INTEGER NOT NULL);
             ''')
             # Migrations additives : les comptes existants restent utilisables sans nouveau mot de passe.
             for table, columns in {
                 'users': {'active': 'INTEGER NOT NULL DEFAULT 1', 'must_change_password': 'INTEGER NOT NULL DEFAULT 0'},
-                'processes': {'archived': 'INTEGER NOT NULL DEFAULT 0', 'archive_root': 'INTEGER'},
+                'processes': {'archived': 'INTEGER NOT NULL DEFAULT 0', 'archive_root': 'INTEGER',
+                              'project_type': "TEXT NOT NULL DEFAULT 'Interne'", 'case_number': "TEXT NOT NULL DEFAULT ''",
+                              'project_start': "TEXT NOT NULL DEFAULT ''", 'process_family': "TEXT NOT NULL DEFAULT ''"},
                 'tasks': {'archived': 'INTEGER NOT NULL DEFAULT 0'},
             }.items():
                 existing = {row['name'] for row in c.execute(f'PRAGMA table_info({table})')}
@@ -385,6 +390,7 @@ class Store:
             title,kind,desc=text(data,'title',160),text(data,'kind',40),text(data,'description',2000)
             if kind not in ('Projet','Processus qualité','Sous-processus'):
                 raise Error('Type invalide.')
+            extra=validate_space_fields(data,kind)
             owner=number(data.get('owner_id'))
             if not c.execute('SELECT 1 FROM users WHERE id=? AND active=1',(owner,)).fetchone():
                 raise Error('Coordinateur inconnu.')
@@ -394,13 +400,15 @@ class Store:
                 self.access(c,u,parent,True)
             if kind=='Sous-processus' and not parent:
                 raise Error('Choisissez le processus parent.')
-            pid=c.execute('INSERT INTO processes(title,kind,description,owner_id,parent_id) VALUES(?,?,?,?,?)',(title,kind,desc,owner,parent)).lastrowid
+            pid=c.execute('''INSERT INTO processes(title,kind,description,owner_id,parent_id,
+                project_type,case_number,project_start,process_family) VALUES(?,?,?,?,?,?,?,?,?)''',
+                (title,kind,desc,owner,parent,extra['project_type'],extra['case_number'],extra['project_start'],extra['process_family'])).lastrowid
             c.execute('INSERT INTO members VALUES(?,?)',(pid,owner))
             self.audit(c,u['id'],pid,'Création de l’espace')
             return {'id':pid}
 
     def update_process(self,token,pid,data):
-        if set(data)-{'title','kind','description','owner_id','parent_id'}:
+        if set(data)-({'title','kind','description','owner_id','parent_id'} | SPACE_FIELDS):
             raise Error('Champs d’espace non autorisés.')
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
@@ -410,6 +418,10 @@ class Store:
             title,kind,desc=text(merged,'title',160),text(merged,'kind',40),text(merged,'description',2000)
             if kind not in ('Projet','Processus qualité','Sous-processus'):
                 raise Error('Type invalide.')
+            # Une ancienne interface qui omet les nouveaux champs conserve leurs valeurs.
+            if kind=='Projet' and old['kind']!='Projet' and 'project_type' not in data:
+                merged['project_type']='Interne'
+            extra=validate_space_fields(merged,kind)
             owner=number(merged['owner_id'])
             if not c.execute('SELECT 1 FROM users WHERE id=? AND active=1',(owner,)).fetchone():
                 raise Error('Choisissez un coordinateur actif.')
@@ -430,11 +442,36 @@ class Store:
                     cursor=row['parent_id']
             if kind=='Sous-processus' and not parent:
                 raise Error('Choisissez le processus parent.')
-            c.execute('UPDATE processes SET title=?,kind=?,description=?,owner_id=?,parent_id=? WHERE id=?',
-                      (title,kind,desc,owner,parent,pid))
+            c.execute('''UPDATE processes SET title=?,kind=?,description=?,owner_id=?,parent_id=?,
+                project_type=?,case_number=?,project_start=?,process_family=? WHERE id=?''',
+                (title,kind,desc,owner,parent,extra['project_type'],extra['case_number'],extra['project_start'],extra['process_family'],pid))
             c.execute('INSERT OR IGNORE INTO members(pid,uid) VALUES(?,?)',(pid,owner))
             self.audit(c,u['id'],pid,'Modification de l’espace : '+title)
             return {'ok':True,'id':pid}
+
+    def get_branding(self,token):
+        with self.connect() as c:
+            self.user(c,token)
+            row=c.execute('SELECT name,content,version FROM branding WHERE id=1').fetchone()
+            return dict(row) if row else dict(name='',content='',version=0)
+
+    def save_branding(self,token,data):
+        from branding import decode_logo
+        if set(data)-{'name','content','version'}:
+            raise Error('Champs de logo non autorisés.')
+        with self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            u=self.admin_user(c,token)
+            old=c.execute('SELECT version FROM branding WHERE id=1').fetchone()
+            version=old['version'] if old else 0
+            if number(data.get('version'))!=version:
+                raise Error('Le logo a été modifié par une autre personne. Actualisez avant de recommencer.',409)
+            name=text(data,'name',120)
+            content=data.get('content')
+            decode_logo(content)
+            c.execute('INSERT OR REPLACE INTO branding(id,name,content,version) VALUES(1,?,?,?)',(name,content,version+1))
+            self.audit(c,u['id'],None,'Modification du logo des exports PDF : '+name)
+            return dict(ok=True,name=name,content=content,version=version+1)
 
     def subtree(self,c,pid):
         return [r[0] for r in c.execute('''WITH RECURSIVE tree(id) AS (

@@ -1,11 +1,31 @@
 """Lecture PDF en mémoire, avec cycle de chargement Qt explicite sous Windows."""
 from contextlib import contextmanager
 from pathlib import Path
+import os
 import time
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtTest import QTest
 from shiboken6 import delete
+
+
+_fonts_loaded = False
+
+
+def ensure_pdf_fonts():
+    global _fonts_loaded
+    if _fonts_loaded or os.name != 'nt' or QGuiApplication.platformName() != 'offscreen':
+        return
+    # Le backend offscreen Windows emploie FreeType plutôt que l'annuaire des
+    # polices natif. Charger explicitement les polices système pour tester du
+    # vrai texte PDF ; l'application de bureau utilise le backend Windows normal.
+    directory = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
+    for filename in ('segoeui.ttf', 'segoeuib.ttf'):
+        path = directory / filename
+        if not path.is_file() or QFontDatabase.addApplicationFont(str(path)) < 0:
+            raise AssertionError('Police Windows indisponible pour le contrôle PDF : ' + str(path))
+    _fonts_loaded = True
 
 
 def wait_status(document, status):

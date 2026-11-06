@@ -16,7 +16,7 @@ try:
     from planning_pdf import snapshot, page_plan, export_pdf
     from space_ui import SpaceForm
     from branding_ui import normalize_logo
-    from pdf_check import loaded_pdf, pdf_contents
+    from pdf_check import loaded_pdf, pdf_contents, ensure_pdf_fonts
     QT_AVAILABLE = True
 except ModuleNotFoundError as exc:
     if not (exc.name or '').startswith(('PySide6', 'shiboken6')): raise
@@ -41,7 +41,9 @@ class FakeAPI:
 @unittest.skipUnless(QT_AVAILABLE, 'PySide6 nécessaire pour le PDF et le formulaire')
 class PlanningPDFTests(unittest.TestCase):
     @classmethod
-    def setUpClass(cls): cls.app = QApplication.instance() or QApplication([])
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        ensure_pdf_fonts()
 
     def setUp(self): self.temp = tempfile.TemporaryDirectory()
     def tearDown(self): self.app.processEvents(); self.temp.cleanup()

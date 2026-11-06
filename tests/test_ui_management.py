@@ -28,6 +28,8 @@ class ManagementUITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app=QApplication.instance() or QApplication([])
+        from pdf_check import ensure_pdf_fonts
+        ensure_pdf_fonts()
         cls.template=tempfile.TemporaryDirectory();Store(cls.template.name,demo=True)
     @classmethod
     def tearDownClass(cls):cls.template.cleanup()

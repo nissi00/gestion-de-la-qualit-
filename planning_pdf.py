@@ -174,6 +174,8 @@ def _calendar(painter, start, days, mode, day_width, rows):
                 _text(painter, rect, fitted, 7 if compact else 8, True)
             month_start = i + 1
         short_week = mode == 'Semaine' and days < 7
+        if short_week:
+            _line(painter,x,y0+21,x,y0+HEADER_H+height)
         tick = str(current.day) if mode == 'Jour' or short_week else current.strftime('%d/%m') if mode == 'Semaine' else str(current.day)
         show = mode == 'Jour' or short_week or mode == 'Semaine' and current.weekday() == 0 or mode == 'Mois' and current.day in (1, 15)
         if show:

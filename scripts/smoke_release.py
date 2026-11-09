@@ -1,6 +1,7 @@
 """Vérifie les exécutables construits et le démarrage natif sur Windows."""
 from __future__ import annotations
 import argparse
+from contextlib import closing
 import ctypes
 import json
 import os
@@ -126,7 +127,7 @@ def main():
             assert 'tech_process.sqlite3' in saved.namelist()
             assert len([name for name in saved.namelist() if name.startswith('documents/')]) == 2
         import sqlite3
-        with sqlite3.connect(root / 'demo-data' / 'tech_process.sqlite3') as database:
+        with closing(sqlite3.connect(root / 'demo-data' / 'tech_process.sqlite3')) as database:
             assert database.execute('SELECT COUNT(*) FROM documents').fetchone()[0] == 0
             assert database.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 10
     print('Exécutables vérifiés : client, serveur et mode mail, lanceur, publication Windows, démarrage GUI et nettoyage documentaire fictif.')

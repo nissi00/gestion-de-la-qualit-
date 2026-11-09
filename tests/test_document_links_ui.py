@@ -3,7 +3,7 @@ import os
 import sys
 import threading
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -82,7 +82,8 @@ class LinkUITests(LinkFixture):
             with patch.object(w.api,'request',wraps=w.api.request) as calls:w.open_document()
         self.assertEqual(list(Path(w.temp.name).rglob('*')),before)
         self.assertEqual(opened.call_count,1)
-        self.assertTrue(any(SHARED==arg.args[0].toLocalFile().replace('/',chr(92)) for arg in opened.call_args_list))
+        # QUrl normalise la casse du nom de serveur : comparer selon les règles Windows.
+        self.assertEqual(PureWindowsPath(opened.call_args.args[0].toLocalFile()),PureWindowsPath(SHARED))
         self.assertFalse(any(call.args[0].startswith('/documents/') for call in calls.call_args_list))
         with patch('pathlib.Path.is_file',return_value=False):
             with self.assertRaisesRegex(Error,'introuvable ou inaccessible'):w.open_document()

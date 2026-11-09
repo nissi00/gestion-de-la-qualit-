@@ -11,6 +11,7 @@ from version import APP_VERSION
 from widgets import STYLE,label,button,panel,table,Login,TaskForm,Form,PasswordField,PasswordChange
 from calendar_view import CalendarPlanner,month_bounds
 from space_fields import space_caption
+import modeling_web # Enregistre le schéma privé avant QApplication.
 
 
 def day(value):return date.fromisoformat(value).strftime('%d/%m/%Y')
@@ -22,8 +23,9 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling'} if demo else set()
         self.quality_panel=None
+        self.modeling_panel=None
         self.temp=tempfile.TemporaryDirectory(prefix='tech-process-')
         self.setWindowTitle('Tech Process — Tech Systèmes');self.setMinimumSize(1120,700);self.resize(1536,960);self.setStyleSheet(STYLE)
         body=QWidget();base=QHBoxLayout(body);base.setContentsMargins(0,0,0,0);base.setSpacing(0);self.setCentralWidget(body)
@@ -32,7 +34,8 @@ class MainWindow(QMainWindow):
         s.addWidget(label('TECH SYSTÈMES'));s.addSpacing(38);s.addWidget(label('ESPACE DE TRAVAIL'))
         self.nav_home=button('Accueil des espaces',self.action(self.home));self.nav_dash=button('Mon tableau de bord',self.action(self.dashboard))
         self.nav_admin=button('Administration',self.action(self.administration))
-        for b in (self.nav_home,self.nav_dash,self.nav_admin):b.setObjectName('nav');b.setCheckable(True);s.addWidget(b)
+        self.nav_modeling=button('Modélisation',self.action(self.modeling))
+        for b in (self.nav_home,self.nav_dash,self.nav_admin,self.nav_modeling):b.setObjectName('nav');b.setCheckable(True);s.addWidget(b)
         s.addStretch();s.addWidget(label('PROJETS & QUALITÉ'));s.addWidget(label('Un planning partagé.\nDes responsabilités claires.\nLes documents au bon endroit.',wrap=True));s.addSpacing(22)
         self.user_label=label('Session non connectée',wrap=True);s.addWidget(self.user_label)
         self.logout_button=button('Se déconnecter',self.action(self.logout));s.addWidget(self.logout_button)
@@ -130,6 +133,8 @@ class MainWindow(QMainWindow):
         elif self._view[0]=='process':
             state=dict(calendar=self.gantt.get_state(),tid=self.tid,all_docs=self.all_docs.isChecked(),archives=self.include_archives.isChecked(),splitter=self.process_splitter.sizes(),planning_scroll=self.planning_scroll.verticalScrollBar().value())
             if self.quality_panel is not None:state['quality']=self.quality_panel.get_state()
+        elif self._view[0]=='modeling' and self.modeling_panel is not None:
+            state={'pid':self.modeling_panel.pid}
         if self._tabs is not None:
             state['tab']=self._tabs.currentIndex();state['tables']=[]
             for widget in self._tabs.findChildren(QTableWidget):
@@ -163,7 +168,7 @@ class MainWindow(QMainWindow):
         while self._history:
             target=self._history.pop();self._restoring=True
             try:
-                {'home':self.home,'dashboard':self.dashboard,'admin':self.administration}.get(target[0],lambda:self.open_process(target[1]))()
+                {'home':self.home,'dashboard':self.dashboard,'admin':self.administration,'modeling':self.modeling}.get(target[0],lambda:self.open_process(target[1]))()
                 return
             except Error as exc:
                 if exc.status not in (403,404):raise
@@ -175,10 +180,11 @@ class MainWindow(QMainWindow):
     def page(self,nav='home'):
         self._tabs=None
         self.quality_panel=None
+        self.modeling_panel=None
         while self.content.count():
             item=self.content.takeAt(0)
             if item.widget():item.widget().hide();item.widget().deleteLater()
-        for b,key in [(self.nav_home,'home'),(self.nav_dash,'dash'),(self.nav_admin,'admin')]:b.setChecked(nav==key)
+        for b,key in [(self.nav_home,'home'),(self.nav_dash,'dash'),(self.nav_admin,'admin'),(self.nav_modeling,'modeling')]:b.setChecked(nav==key)
         page=QWidget();layout=QVBoxLayout(page);layout.setContentsMargins(0,0,0,0);layout.setSpacing(18);self.content.addWidget(page)
         return layout
 
@@ -196,6 +202,17 @@ class MainWindow(QMainWindow):
             h=QHBoxLayout();counter=label(value,'value');counters.append(counter);h.addWidget(counter);h.addStretch();h.addWidget(label(caption,'subtitle'));v.addLayout(h);v.addWidget(label(note,'subtitle'));row.addWidget(box,1)
         layout.addLayout(row)
         return counters
+
+    def modeling(self):
+        if not self.authenticated():return
+        state=self.enter_view(('modeling',));layout=self.page('modeling')
+        self.heading(layout,'MODÉLISATION','Conception des diagrammes','Choisissez un espace pour créer ou retrouver ses diagrammes.')
+        if 'modeling' not in self.server_features:
+            layout.addWidget(label('Mettez à jour le serveur central pour activer la conception des diagrammes.','note',True));return
+        from modeling_ui import ModelingPanel
+        self.modeling_panel=ModelingPanel(self.api,parent=self.centralWidget());layout.addWidget(self.modeling_panel,1)
+        pid=state.get('pid');index=self.modeling_panel.spaces.findData(pid)
+        if index>0:self.modeling_panel.spaces.setCurrentIndex(index)
 
     def home(self):
         self.refresh_mail_status()
@@ -307,6 +324,9 @@ class MainWindow(QMainWindow):
             quality_notice=QWidget();quality_layout=QVBoxLayout(quality_notice)
             quality_layout.addWidget(label('Le serveur central doit être mis à jour pour activer le registre documentaire qualité.','note',True))
             quality_layout.addStretch();tabs.addTab(quality_notice,'Registre qualité')
+        if 'modeling' in self.server_features:
+            from modeling_ui import ModelingPanel
+            tabs.addTab(ModelingPanel(self.api,pid,self),'Conception')
         layout.addWidget(tabs,1);self.restore_tab(tabs,state)
         if state.get('calendar'):self.gantt.restore_state(state['calendar'])
         focused=next((t for t in tasks if t['id']==focus_tid),None)

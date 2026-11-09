@@ -114,6 +114,11 @@ def main():
         again = run_checked([*command, '--result', second], second)
         assert again['directory'] == installed['directory'] and not again['warning']
         check_gui(Path(installed['directory']) / 'TechProcess.exe', root / 'demo-data')
+        model_result=root/'modeling-check.json'
+        model=run_checked([Path(installed['directory'])/'TechProcess.exe','--check-modeling',model_result],model_result)
+        assert model['created_saved'] and model['reopened'] and model['network']['native_api_ok']
+        assert model['network']['probe_connections_received']==0
+        assert all(model['export_'+kind]>100 for kind in ('drawio','png','svg','pdf'))
         assert (root / 'demo-data' / 'tech_process.sqlite3').is_file()
         # La nouvelle commande destructive n'est testée que sur les copies fictives du smoke test.
         cleanup = subprocess.run([str(server), '--cleanup-legacy-documents', '--data-dir', str(root / 'demo-data')],
@@ -130,7 +135,7 @@ def main():
         with closing(sqlite3.connect(root / 'demo-data' / 'tech_process.sqlite3')) as database:
             assert database.execute('SELECT COUNT(*) FROM documents').fetchone()[0] == 0
             assert database.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 10
-    print('Exécutables vérifiés : client, serveur et mode mail, lanceur, publication Windows, démarrage GUI et nettoyage documentaire fictif.')
+    print('Exécutables vérifiés : client, serveur et mode mail, lanceur, publication Windows, GUI, nettoyage fictif, draw.io intégré, enregistrement/réouverture, exports drawio/PNG/SVG/PDF et filtrage réseau.')
 
 
 if __name__ == '__main__':

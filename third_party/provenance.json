@@ -1,0 +1,62 @@
+[
+  {
+    "file": "LGPL-3.0.txt",
+    "url": "https://raw.githubusercontent.com/qt/qtbase/v6.10.1/LICENSES/LGPL-3.0-only.txt",
+    "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"
+  },
+  {
+    "file": "GPL-3.0.txt",
+    "url": "https://raw.githubusercontent.com/qt/qtbase/v6.10.1/LICENSES/GPL-3.0-only.txt",
+    "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+  },
+  {
+    "file": "JSZip-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/Stuk/jszip/v3.10.1/LICENSE.markdown",
+    "sha256": "566c953c6090b1218ca6217dd7359d45dde46581968586dc607d59a78af6a9c4"
+  },
+  {
+    "file": "pako-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/nodeca/pako/2.2.0/LICENSE",
+    "sha256": "a04665b3b2de56c66730c1f720f528175739e4104f79073614aa611da1e85539"
+  },
+  {
+    "file": "DOMPurify-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/cure53/DOMPurify/3.4.17/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+    "file": "jquery-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/jquery/jquery/3.6.0/LICENSE.txt",
+    "sha256": "d4db9ebe6f29f5168eac45ad713f055623ac5d0dcd5ba92da23d650ae012020d"
+  },
+  {
+    "file": "crypto-js-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/brix/crypto-js/4.2.0/LICENSE",
+    "sha256": "f729d14b7e1bf8adca0dcc38b93b929d14d53fcd5db56c3d1c9b2daa7aa69396"
+  },
+  {
+    "file": "perfect-freehand-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/steveruizok/perfect-freehand/v1.2.3/LICENSE",
+    "sha256": "6a5ac82b42ce0af6a1e5fe39b46f0b52f1368e81e437175e8d9ae21569c8688e"
+  },
+  {
+    "file": "MathJax-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/mathjax/MathJax/4.1.3/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+    "file": "roughjs-LICENSE.txt",
+    "url": "https://unpkg.com/roughjs@4.6.6/LICENSE",
+    "sha256": "dca9a392272606ac748ac0976a2a1133f14eef841c27beaa51a844d53c56a09d"
+  },
+  {
+    "file": "BSD-3-Clause.txt",
+    "url": "https://raw.githubusercontent.com/qt/qtbase/v6.10.1/LICENSES/BSD-3-Clause.txt",
+    "sha256": "9f0490f18656c6f2435bd14f603ef0c96434d1825615363dce43abb42ed1dcce"
+  },
+  {
+    "file": "spinjs-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/fgnass/spin.js/master/LICENSE.md",
+    "sha256": "c53abb1130c5a19586927dfd5d1675de19755a6b35b17c72d6719fdc18c05cb6"
+  }
+]

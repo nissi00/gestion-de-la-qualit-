@@ -56,12 +56,14 @@ def package_release(client_dir, launcher_exe, publisher_exe, server_dir, output,
             'Toolhub doit lancer TechProcessDemarrer.exe, pas le programme en cache.\n'
             'Le premier lanceur remplace une fois votre ancien raccourci.\n'
             'Les données existantes restent hors des dossiers de versions.\n', encoding='utf-8')
-        for name in ('UPDATE_AUTOMATIQUE.md', 'GUIDE_TECHNIQUE.md', 'MAIL_MICROSOFT365.md', 'MAIL_OUTLOOK.md', 'GESTION_ET_PLANNING.md', 'REGISTRE_QUALITE.md'):
+        for name in ('UPDATE_AUTOMATIQUE.md', 'GUIDE_TECHNIQUE.md', 'MAIL_MICROSOFT365.md', 'MAIL_OUTLOOK.md', 'GESTION_ET_PLANNING.md', 'REGISTRE_QUALITE.md', 'MODELISATION.md', 'THIRD_PARTY_NOTICES.md'):
             if (ROOT / name).is_file():
                 shutil.copy2(ROOT / name, initial / name)
         zip_directory(initial, output / f'TechProcess-Installation-{version}.zip')
     if not (server_dir / 'TechProcessServeur.exe').is_file():
         raise ValueError('TechProcessServeur.exe absent de la construction.')
+    for name in ('MODELISATION.md','THIRD_PARTY_NOTICES.md'):
+        if (ROOT/name).is_file():shutil.copy2(ROOT/name,server_dir/name)
     zip_directory(server_dir, output / f'TechProcess-Serveur-{version}.zip')
     return manifest
 
@@ -70,6 +72,8 @@ def build(version, output):
     if os.name != 'nt':
         raise RuntimeError('Les exécutables Windows doivent être construits sur Windows.')
     version_tuple(version)
+    from prepare_drawio import prepare
+    editor_bundle=prepare()
     output = Path(output).resolve()
     with tempfile.TemporaryDirectory(prefix='techprocess-build-') as tmp:
         stage = Path(tmp) / 'sources'
@@ -77,6 +81,12 @@ def build(version, output):
         for file in ROOT.glob('*.py'):
             shutil.copy2(file, stage / file.name)
         (stage / 'version.py').write_text(f'APP_VERSION = {version!r}\nDATA_SCHEMA = 1\nSERVER_API = 1\n', encoding='utf-8')
+        for folder in ('modeling_assets','third_party'):
+            shutil.copytree(ROOT/folder,stage/folder)
+        for name in ('THIRD_PARTY_NOTICES.md','MODELISATION.md'):
+            shutil.copy2(ROOT/name,stage/name)
+        shutil.copytree(editor_bundle,stage/'vendor'/'drawio')
+        shutil.copy2(ROOT/'drawio.lock.json',stage/'drawio.lock.json')
         dist = Path(tmp) / 'dist'
         specs = Path(tmp) / 'specs'
         specs.mkdir()
@@ -86,9 +96,15 @@ def build(version, output):
                 ('TechProcessPublication', 'publisher.py', '--onefile', '--console'),
                 ('TechProcessOutlook', 'outlook_agent.py', '--onefile', '--windowed')]
         for name, entry, mode, console in jobs:
+            extra=[]
+            if entry=='app.py':
+                for folder in (('modeling_assets','third_party','vendor/drawio') if name=='TechProcess' else ('third_party',)):
+                    extra.extend(['--add-data',str(stage/folder)+os.pathsep+folder])
+                for filename in ('THIRD_PARTY_NOTICES.md','MODELISATION.md'):
+                    extra.extend(['--add-data',str(stage/filename)+os.pathsep+'.'])
             subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', mode, console,
                 '--name', name, '--distpath', str(dist), '--workpath', str(Path(tmp) / 'work' / name),
-                '--specpath', str(specs), str(stage / entry)], cwd=stage, check=True)
+                '--specpath', str(specs), *extra, str(stage / entry)], cwd=stage, check=True)
         shutil.copy2(dist / 'TechProcessOutlook.exe', dist / 'TechProcessServeur' / 'TechProcessOutlook.exe')
         package_release(dist / 'TechProcess', dist / 'TechProcessDemarrer.exe', dist / 'TechProcessPublication.exe',
                         dist / 'TechProcessServeur', output, version)

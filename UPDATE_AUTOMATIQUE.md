@@ -118,3 +118,7 @@ Le déploiement automatique concerne le **client** compatible avec `data_schema:
 Le service central n'est pas remplacé automatiquement par le lanceur. Ses mises à jour, son redémarrage, les migrations et la sauvegarde des documents restent des opérations d'administration à organiser. Le paquet serveur d'une release permet d'en préparer la mise à jour, avec validation de compatibilité avant diffusion aux postes.
 
 La construction GitHub, les permissions GitHub Actions, le flux interne et le lancement réel depuis Toolhub doivent être vérifiés avant de déclarer le processus actif dans l'entreprise. L'envoi Outlook reste simulé tant que l'intégration Microsoft 365 n'est pas configurée.
+
+### Stockage des constructions GitHub
+
+Les propositions de modification exécutent les tests Windows, la construction et le contrôle des exécutables, sans conserver de paquets temporaires dans GitHub Actions. Après fusion sur main, un job Windows reconstruit, vérifie puis publie directement les fichiers dans la release GitHub, d’abord en brouillon. La publication reste conditionnée aux contrôles réussis. Ce circuit évite le quota de stockage des artifacts Actions ; les exécutables distribués restent dans les releases.

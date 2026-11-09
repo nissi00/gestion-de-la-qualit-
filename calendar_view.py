@@ -261,12 +261,13 @@ class _CalendarCanvas(QAbstractScrollArea):
             painter.drawText(QRectF(16, y + 34, self.LEFT - 62, 22), Qt.AlignVCenter, name)
             count = task.get('doc_count', 0)
             if count or task.get('required_doc'):
-                painter.setPen(QPen(QColor('#006a7b' if count else '#c76d13'), 1.4))
+                missing=task.get('required_doc') and not task.get('available_doc_count',count)
+                painter.setPen(QPen(QColor('#c76d13' if missing else '#006a7b'), 1.4))
                 painter.setBrush(Qt.NoBrush)
                 painter.drawRoundedRect(QRectF(self.LEFT - 34, y + 13, 13, 17), 2, 2)
                 painter.drawLine(self.LEFT - 31, y + 19, self.LEFT - 24, y + 19)
                 painter.drawLine(self.LEFT - 31, y + 23, self.LEFT - 24, y + 23)
-                painter.drawText(QRectF(self.LEFT - 40, y + 33, 27, 20), Qt.AlignCenter, str(count) if count else '!')
+                painter.drawText(QRectF(self.LEFT - 40, y + 33, 27, 20), Qt.AlignCenter, '!' if missing else str(count))
 
     def _paint_body(self, painter):
         painter.save()

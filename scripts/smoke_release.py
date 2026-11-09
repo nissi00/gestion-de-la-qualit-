@@ -1,6 +1,7 @@
 """Vérifie les exécutables construits et le démarrage natif sur Windows."""
 from __future__ import annotations
 import argparse
+from contextlib import closing
 import ctypes
 import json
 import os
@@ -114,7 +115,22 @@ def main():
         assert again['directory'] == installed['directory'] and not again['warning']
         check_gui(Path(installed['directory']) / 'TechProcess.exe', root / 'demo-data')
         assert (root / 'demo-data' / 'tech_process.sqlite3').is_file()
-    print('Exécutables vérifiés : client, serveur et mode mail, lanceur, publication Windows, installation et démarrage GUI.')
+        # La nouvelle commande destructive n'est testée que sur les copies fictives du smoke test.
+        cleanup = subprocess.run([str(server), '--cleanup-legacy-documents', '--data-dir', str(root / 'demo-data')],
+                                 timeout=100, env=env, capture_output=True)
+        if cleanup.returncode:
+            raise RuntimeError('Nettoyage compilé en échec : ' + cleanup.stderr.decode(errors='replace'))
+        cleaned = json.loads(cleanup.stdout)
+        assert cleaned['ok'] and cleaned['removed_records'] == 2 and cleaned['pending_files'] == 0
+        with zipfile.ZipFile(cleaned['backup']) as saved:
+            assert saved.testzip() is None
+            assert 'tech_process.sqlite3' in saved.namelist()
+            assert len([name for name in saved.namelist() if name.startswith('documents/')]) == 2
+        import sqlite3
+        with closing(sqlite3.connect(root / 'demo-data' / 'tech_process.sqlite3')) as database:
+            assert database.execute('SELECT COUNT(*) FROM documents').fetchone()[0] == 0
+            assert database.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 10
+    print('Exécutables vérifiés : client, serveur et mode mail, lanceur, publication Windows, démarrage GUI et nettoyage documentaire fictif.')
 
 
 if __name__ == '__main__':

@@ -92,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Error('Paramètres de consultation invalides.')
             archived=query.get('archived')==['1']
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding']}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier']}
             elif path=='/branding' and method=='GET':
                 result=s.get_branding(token)
             elif path=='/branding' and method=='POST':
@@ -159,6 +159,10 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.archive_task(token,int(m[1]),data)
             elif (m:=re.fullmatch(r'/tasks/(\d+)/delete',path)) and method=='POST':
                 result=s.delete_task(token,int(m[1]))
+            elif (m:=re.fullmatch(r'/tasks/(\d+)/quality-documents',path)) and method=='POST':
+                result=s.quality.link_task(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/documents/(\d+)/location',path)) and method=='GET':
+                result=s.quality.location(token,int(m[1]),int(m[2]))
             elif (m:=re.fullmatch(r'/tasks/(\d+)/documents',path)) and method=='POST':
                 result=s.upload(token,int(m[1]),data)
             elif (m:=re.fullmatch(r'/tasks/(\d+)/comments',path)) and method=='POST':

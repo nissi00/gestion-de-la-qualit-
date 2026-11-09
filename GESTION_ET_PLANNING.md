@@ -43,7 +43,7 @@ La vue **Jour / Semaine / Mois** règle le niveau de détail. À vue identique, 
 
 Dans **Planning et documents**, cliquer sur **Exporter en PDF**, à côté du titre PLANNING GANTT. Le PDF A4 paysage utilise la période **appliquée**, la vue Jour/Semaine/Mois et les tâches chargées qui chevauchent cette période, y compris les tâches archivées si ce filtre est activé. Modifier Début/Fin sans cliquer sur Appliquer ne change pas la plage exportée. Le défilement horizontal ou vertical ne limite pas le contenu du PDF.
 
-Les périodes et les lignes sont réparties sur plusieurs pages sans réduire toute la grille sur une seule feuille. Les noms, responsables, dates, statuts, avancements, en-têtes du calendrier, période et pagination sont répétés. Les flèches marquent les portions de tâches hors de la page ; les dépendances sont tracées lorsque leurs deux tâches sont présentes sur la même page. Les pièces jointes sont signalées par leur nombre ; leur contenu et les commentaires ne sont pas exportés.
+Les périodes et les lignes sont réparties sur plusieurs pages sans réduire toute la grille sur une seule feuille. Les noms, responsables, dates, statuts, avancements, en-têtes du calendrier, période et pagination sont répétés. Les flèches marquent les portions de tâches hors de la page ; les dépendances sont tracées lorsque leurs deux tâches sont présentes sur la même page. Les documents associés sont signalés par leur nombre ; leur contenu et les commentaires ne sont pas exportés.
 
 Le document comporte le nom de l’espace, les attributs du projet ou la famille du processus, le logo, une légende et la date d’export locale. Les intitulés longs reviennent à la ligne. Un export de plus de 20 pages demande confirmation ; un export de plus de 500 pages demande de réduire la période ou de choisir Semaine/Mois. Le fichier final est écrit de façon atomique ; un échec de génération ne doit pas remplacer un PDF existant.
 
@@ -66,3 +66,7 @@ Le client détecte les fonctions annoncées par le serveur. Si le serveur est en
 Les attributs d’espace et le logo nécessitent aussi la mise à jour du serveur. Avec un ancien serveur, le formulaire conserve les champs d’origine ; l’export PDF fonctionne avec le nom de l’entreprise, sans logo configuré. La mise à jour n’active aucune nouvelle automatisation documentaire et ne change pas les réglages des rappels Outlook.
 
 Un ancien serveur ignore les nouveaux états de désactivation et d’archivage : **ne pas revenir aux anciens binaires seuls après utilisation de ces fonctions**. En cas de retour arrière, restaurer ensemble les binaires correspondants et la sauvegarde cohérente de la base/documents, service arrêté, dans un dossier vide. Les changements effectués après cette sauvegarde doivent être pris en compte avant restauration. La configuration mail et les clés ne sont pas dans la sauvegarde métier ; conserver les procédures Microsoft 365/Outlook existantes.
+
+## Documents du planning
+
+Le panneau **Planning et documents** associe les tâches aux fiches du registre qualité. Les fichiers restent sur le partage commun et s’ouvrent directement sur le poste, sans dépôt de copie. Voir [les associations, droits et le nettoyage des anciens dépôts](REGISTRE_QUALITE.md#lier-le-registre-au-planning).

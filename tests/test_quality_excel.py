@@ -76,6 +76,15 @@ class QualityExcelTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_optional_verifier_column_is_mapped_without_requiring_it_in_old_history(self):
+        row=[None,'Procédure exemple','PR','SMQ',7,'A',45351,'Rédacteur','Approbateur',
+             'En vigueur','Interne','','','',r'\\serveur\qualite\exemple.docx','Vérificateur déclaré']
+        with patch(__name__+'.HEADERS',HEADERS+['Vérificateur']):
+            fixture(self.path,row=row)
+        result=read_register(self.path)
+        self.assertEqual(result['documents'][0]['verifier'],'Vérificateur déclaré')
+        self.assertEqual(result['history'][0]['verifier'],'')
+
     def test_metadata_reference_dates_and_history_without_changing_source(self):
         fixture(self.path)
         before = hashlib.sha256(self.path.read_bytes()).digest()

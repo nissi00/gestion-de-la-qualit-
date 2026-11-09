@@ -32,13 +32,15 @@ def main():
     mail_commands.add_argument('--install-outlook-task',action='store_true',help='Installer l’agent dans la session Windows connectée')
     mail_commands.add_argument('--test-mail',action='store_true',help='Envoyer un contrôle après confirmation locale')
     mail_commands.add_argument('--mail-status',action='store_true',help='Afficher le mode mail, sans secret')
+    p.add_argument('--cleanup-legacy-documents',action='store_true',help='Retirer les anciennes copies déposées après sauvegarde locale (serveur arrêté)')
+    p.add_argument('--backup-dir',type=Path,help='Dossier de sauvegarde pour le nettoyage documentaire')
     p.add_argument('--check-installation', type=Path, help='Contrôle interne sans ouverture de données')
     p.add_argument('--version', action='version', version=APP_VERSION)
     args=p.parse_args()
     if args.check_installation:
         try:
             import PySide6.QtWidgets
-            import ui, widgets, quality, quality_excel, quality_ui, space_ui, branding_ui, planning_pdf
+            import ui, widgets, quality, quality_excel, quality_ui, space_ui, branding_ui, planning_pdf, shared_files, document_maintenance
             result = {'ok': True, 'version': APP_VERSION, 'data_schema': DATA_SCHEMA}
             code = 0
         except Exception as exc:
@@ -52,12 +54,20 @@ def main():
         p.error('Les commandes mail sont des commandes locales séparées de --serve et --demo.')
     if args.server and (args.serve or args.demo or args.init_admin):
         p.error('--server est incompatible avec --serve, --demo et --init-admin.')
+    if args.cleanup_legacy_documents and (mail_command or args.serve or args.server or args.demo or args.init_admin):
+        p.error('Le nettoyage est une commande locale séparée du service et des commandes mail.')
     root=Path(os.environ.get('LOCALAPPDATA',Path.home()/'.local'/'share'))/'TechProcess'
-    directory=args.data_dir or root/('serveur' if args.serve or mail_command else 'demonstration')
+    directory=args.data_dir or root/('serveur' if args.serve or mail_command or args.cleanup_legacy_documents else 'demonstration')
     directory.mkdir(parents=True,exist_ok=True)
     logging.basicConfig(level=logging.INFO,handlers=[RotatingFileHandler(directory/'tech_process.log',maxBytes=1000000,backupCount=3,encoding='utf-8')])
     service=None
+    maintenance_guard=None
     try:
+        if args.cleanup_legacy_documents:
+            from document_maintenance import cleanup_legacy
+            result=cleanup_legacy(directory,args.backup_dir)
+            print(json.dumps(result,ensure_ascii=False))
+            return 0 if result['ok'] else 1
         if mail_command:
             if args.configure_mail or args.configure_outlook:configure(directory,outlook=args.configure_outlook)
             elif args.install_outlook_task:
@@ -68,6 +78,9 @@ def main():
             else:print(json.dumps(load_config(directory).public(),ensure_ascii=False,indent=2))
             return 0
         if args.serve:
+            from document_maintenance import server_lock
+            maintenance_guard=server_lock(directory)
+            maintenance_guard.__enter__()
             if args.host not in ('127.0.0.1','localhost') and not (args.cert and args.key):
                 p.error('Certificat et clé TLS requis pour une écoute sur le réseau interne.')
             store=Store(directory,demo=args.demo)
@@ -124,6 +137,8 @@ def main():
         # Une indisponibilité réseau ou un réglage invalide ne prouve pas que
         # l'exécutable installé est défectueux : le lanceur ne doit pas le bannir.
         return 75 if isinstance(exc,OSError) or getattr(exc,'status',0)>=500 else 78
+    finally:
+        if maintenance_guard is not None:maintenance_guard.__exit__(None,None,None)
 
 
 if __name__=='__main__':

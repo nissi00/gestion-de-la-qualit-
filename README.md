@@ -83,3 +83,8 @@ La suite métier/transport couvre les droits, sessions, documents, dépendances,
 
 La connexion des utilisateurs à l'application reste interne à Tech Process ; l'intégration Microsoft 365/Outlook concerne l'envoi des mails. Le glisser-déposer, les sous-tâches et le workflow de versions/approbation documentaire ne sont pas inclus. Les colonnes de gestion sont ajoutées au démarrage du nouveau serveur ; les mises à jour des clients restent limitées au protocole compatible. Le serveur central se remplace séparément après sauvegarde. Les dépendances ne recalculent pas automatiquement les dates. Voir le guide de gestion pour la migration et le retour arrière cohérent.
 
+
+
+## Modélisation / Conception
+
+Éditeur draw.io intégré et entièrement local, diagrammes multiples par espace, droits existants, enregistrements versionnés et exports `.drawio`, PNG, SVG et PDF. Voir [MODELISATION.md](MODELISATION.md) pour l’utilisation, l’installation serveur, les contrôles réseau et les limites, et [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) pour les licences. En développement, lancer `python scripts/prepare_drawio.py` après installation des dépendances. Le téléchargement de l’éditeur est réservé à la construction.

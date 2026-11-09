@@ -92,7 +92,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise Error('Paramètres de consultation invalides.')
             archived=query.get('archived')==['1']
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier']}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling']}
+            elif path=='/modeling' and method=='GET':
+                result=s.modeling.spaces(token)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/diagrams',path)) and method=='GET':
+                result=s.modeling.listing(token,int(m[1]))
+            elif (m:=re.fullmatch(r'/processes/(\d+)/diagrams',path)) and method=='POST':
+                result=s.modeling.save(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/diagrams/(\d+)',path)) and method=='GET':
+                result=s.modeling.document(token,int(m[1]),int(m[2]))
+            elif (m:=re.fullmatch(r'/processes/(\d+)/diagrams/(\d+)',path)) and method=='POST':
+                result=s.modeling.save(token,int(m[1]),data,int(m[2]))
             elif path=='/branding' and method=='GET':
                 result=s.get_branding(token)
             elif path=='/branding' and method=='POST':

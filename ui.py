@@ -22,7 +22,7 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives','quality_registry','space_details','branding'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier'} if demo else set()
         self.quality_panel=None
         self.temp=tempfile.TemporaryDirectory(prefix='tech-process-')
         self.setWindowTitle('Tech Process — Tech Systèmes');self.setMinimumSize(1120,700);self.resize(1536,960);self.setStyleSheet(STYLE)
@@ -189,11 +189,13 @@ class MainWindow(QMainWindow):
         layout.addLayout(row)
 
     def metrics(self,layout,values):
+        counters=[]
         row=QHBoxLayout();row.setSpacing(14)
         for value,caption,note in values:
             box=panel('metric');v=QVBoxLayout(box);v.setContentsMargins(17,12,17,12);v.setSpacing(2)
-            h=QHBoxLayout();h.addWidget(label(value,'value'));h.addStretch();h.addWidget(label(caption,'subtitle'));v.addLayout(h);v.addWidget(label(note,'subtitle'));row.addWidget(box,1)
+            h=QHBoxLayout();counter=label(value,'value');counters.append(counter);h.addWidget(counter);h.addStretch();h.addWidget(label(caption,'subtitle'));v.addLayout(h);v.addWidget(label(note,'subtitle'));row.addWidget(box,1)
         layout.addLayout(row)
+        return counters
 
     def home(self):
         self.refresh_mail_status()
@@ -249,9 +251,9 @@ class MainWindow(QMainWindow):
         layout=self.page();controls=[button('← Accueil',self.action(self.home)),button('Actualiser',self.action(self.open_process,pid))]
         if detail['manager']:controls.append(button('+ Nouvelle tâche',self.action(self.edit_task,None),True))
         self.heading(layout,p['kind'],p['title'],p['description'],controls)
-        self.metrics(layout,[(f"{sum(t['status']=='Terminée' for t in tasks)}/{len(tasks)}",'tâches terminées','Suivi de la réalisation'),
+        self.process_metrics=self.metrics(layout,[(f"{sum(t['status']=='Terminée' for t in tasks)}/{len(tasks)}",'tâches terminées','Suivi de la réalisation'),
                              (sum(late(t) for t in tasks),'en retard','Échéance dépassée, hors annulation'),
-                             (sum(t['required_doc'] and not t['doc_count'] and t['status']!='Annulée' for t in tasks),'documents attendus','Tâches sans justificatif requis')])
+                             (sum(t['required_doc'] and not t.get('available_doc_count',t['doc_count']) and t['status']!='Annulée' for t in tasks),'documents attendus','Tâches sans justificatif requis')])
         tabs=QTabWidget();planning=QWidget();pl=QVBoxLayout(planning);pl.setContentsMargins(12,12,12,12)
         actions=QHBoxLayout();self.include_archives=QCheckBox('Inclure les tâches archivées');self.include_archives.setChecked(bool(archive));self.include_archives.setEnabled('archives' in self.server_features);actions.addWidget(self.include_archives);actions.addStretch()
         if detail.get('can_manage',detail['manager']) and 'archives' in self.server_features:
@@ -273,9 +275,8 @@ class MainWindow(QMainWindow):
         self.task_desc=label('','subtitle',True);self.task_desc.setMaximumHeight(36);dl.addWidget(self.task_desc)
         self.edit_button=button('Ouvrir la fiche de la tâche',self.action(self.edit_selected));dl.addWidget(self.edit_button)
         self.all_docs=QCheckBox('Tous les documents de cet espace');self.all_docs.toggled.connect(self.fill_documents);dl.addWidget(self.all_docs)
-        self.doc_list=QListWidget();self.doc_list.setFixedHeight(115);self.doc_list.itemDoubleClicked.connect(self.action(self.open_document));dl.addWidget(self.doc_list)
-        doc_actions=QHBoxLayout();self.upload_button=button('+ Ajouter',self.action(self.upload_document));self.doc_open=button('Ouvrir',self.action(self.open_document));doc_actions.addWidget(self.upload_button);doc_actions.addWidget(self.doc_open);dl.addLayout(doc_actions)
-        self.doc_save=button('Enregistrer une copie…',self.action(self.save_document));dl.addWidget(self.doc_save)
+        self.doc_list=QListWidget();self.doc_list.setFixedHeight(115);self.doc_list.itemSelectionChanged.connect(self.update_document_actions);self.doc_list.itemDoubleClicked.connect(self.action(self.open_document));dl.addWidget(self.doc_list)
+        doc_actions=QHBoxLayout();self.upload_button=button('Associer un document',self.action(self.associate_documents));self.doc_open=button('Ouvrir',self.action(self.open_document));self.unlink_button=button('Retirer le lien',self.action(self.unlink_document));doc_actions.addWidget(self.upload_button);doc_actions.addWidget(self.doc_open);dl.addLayout(doc_actions);dl.addWidget(self.unlink_button)
         self.comment_button=button('Commentaires',self.action(self.show_comments));dl.addWidget(self.comment_button);dl.addStretch()
         if detail.get('can_manage',detail['manager']) and 'archives' in self.server_features:
             self.archive_task_button=button('Archiver la tâche',self.action(self.archive_selected_task));dl.addWidget(self.archive_task_button)
@@ -299,6 +300,7 @@ class MainWindow(QMainWindow):
         if 'quality_registry' in self.server_features:
             from quality_ui import QualityPanel
             self.quality_panel=QualityPanel(self.api,pid,self)
+            self.quality_panel.changed.connect(self.action(self.refresh_document_links))
             if state.get('quality'):self.quality_panel.restore_state(state['quality'])
             tabs.addTab(self.quality_panel,'Registre qualité')
         else:
@@ -330,7 +332,7 @@ class MainWindow(QMainWindow):
         self.tid=tid;self.gantt.active=tid;self.gantt.update();t=next((t for t in self.detail['tasks'] if t['id']==tid),None)
         self.edit_button.setEnabled(bool(t));self.comment_button.setEnabled(bool(t))
         editable=bool(t and not t.get('archived') and not self.detail['process'].get('archived'))
-        self.upload_button.setEnabled(bool(editable and self.api.user and (self.detail['manager'] or t['assignee']==self.api.user['id'])))
+        self.upload_button.setEnabled(bool('registry_task_links' in self.server_features and editable and self.api.user and (self.detail['manager'] or t['assignee']==self.api.user['id'])))
         if self.archive_task_button:
             self.archive_task_button.setEnabled(bool(t and not self.detail['process'].get('archived')))
             self.archive_task_button.setText('Restaurer la tâche' if t and t.get('archived') else 'Archiver la tâche')
@@ -343,16 +345,44 @@ class MainWindow(QMainWindow):
             self.task_title.setText('Documents de l’espace');self.task_meta.setText('Créez ou sélectionnez une tâche.');self.task_desc.clear();self.comment_button.setText('Commentaires')
         self.fill_documents()
 
+    def refresh_document_links(self):
+        if not self.pid or self._view!=('process',self.pid):return
+        state=self.gantt.get_state()
+        self.detail=self.api.request(f'/processes/{self.pid}'+('?archived=1' if self.include_archives.isChecked() else ''))
+        self.gantt.tasks=list(self.detail['tasks']);self.gantt.view.tasks=list(self.detail['tasks'])
+        self.gantt.set_range(self.gantt.start,self.gantt.end,self.gantt.view.mode)
+        self.gantt.restore_state(state)
+        self.select_task(self.tid)
+        if self.process_metrics:
+            tasks=self.detail['tasks']
+            self.process_metrics[0].setText(f"{sum(t['status']=='Terminée' for t in tasks)}/{len(tasks)}")
+            self.process_metrics[1].setText(str(sum(late(t) for t in tasks)))
+            self.process_metrics[2].setText(str(sum(t['required_doc'] and not t.get('available_doc_count',t['doc_count']) and t['status']!='Annulée' for t in tasks)))
+
     def fill_documents(self,*_args):
-        self.doc_list.clear();docs=[d for d in self.detail['documents'] if self.all_docs.isChecked() or d['tid']==self.tid]
-        for d in docs:
-            size=f"{d['size']/1024:.0f} Ko" if d['size']>=1024 else f"{d['size']} octets"
-            item=QListWidgetItem(d['name']+'\n'+size+' · '+d['author']);item.setData(Qt.UserRole,d['id']);item.setToolTip(d['task_title']);self.doc_list.addItem(item)
-        if docs:self.doc_list.setCurrentRow(0)
+        self.doc_list.clear()
+        linked=[d for d in self.detail.get('registry_documents',[]) if self.all_docs.isChecked() or self.tid in d['task_ids']]
+        for doc in linked:
+            item=QListWidgetItem(doc['reference']+' · '+doc['title']+'\nIndice '+(doc['indice'] or '—')+(' · Fichier partagé' if doc['location'] else ' · Fichier à renseigner'))
+            item.setData(Qt.UserRole,('quality',doc['id']))
+            item.setToolTip(doc['location'] or 'Renseignez le fichier dans Registre qualité → Modifier la fiche.')
+            self.doc_list.addItem(item)
+        legacy=[d for d in self.detail['documents'] if self.all_docs.isChecked() or d['tid']==self.tid]
+        for doc in legacy:
+            item=QListWidgetItem(doc['name']+'\nAncienne copie déposée')
+            item.setData(Qt.UserRole,('legacy',doc['id']));item.setToolTip(doc['task_title']);self.doc_list.addItem(item)
+        if linked or legacy:self.doc_list.setCurrentRow(0)
         else:
-            t=next((t for t in self.detail['tasks'] if t['id']==self.tid),None)
-            item=QListWidgetItem('Document requis : à ajouter.' if t and t['required_doc'] else 'Aucun document associé.');item.setFlags(Qt.NoItemFlags);self.doc_list.addItem(item)
-        self.doc_open.setEnabled(bool(docs));self.doc_save.setEnabled(bool(docs))
+            task=next((t for t in self.detail['tasks'] if t['id']==self.tid),None)
+            item=QListWidgetItem('Document requis : associez une fiche du registre.' if task and task['required_doc'] else 'Aucun document associé.')
+            item.setFlags(Qt.NoItemFlags);self.doc_list.addItem(item)
+        self.update_document_actions()
+
+    def update_document_actions(self):
+        selected=self.selected_doc()
+        self.doc_open.setEnabled(bool(selected))
+        doc=next((d for d in self.detail.get('registry_documents',[]) if selected==('quality',d['id'])),None)
+        self.unlink_button.setEnabled(bool(doc and self.tid in doc['task_ids'] and self.upload_button.isEnabled()))
 
     def edit_selected(self):
         if self.tid:self.edit_task(self.tid)
@@ -397,27 +427,61 @@ class MainWindow(QMainWindow):
         self._history=[key for key in self._history if key!=('process',p['id'])];self.back_button.setEnabled(bool(self._history))
 
     def selected_doc(self):
-        item=self.doc_list.currentItem();return item.data(Qt.UserRole) if item else None
+        item=self.doc_list.currentItem();value=item.data(Qt.UserRole) if item else None
+        return tuple(value) if value else None
 
-    def upload_document(self):
+    def associate_documents(self):
         if not self.tid:return
-        file,_=QFileDialog.getOpenFileName(self,'Ajouter un document (10 Mo maximum)','','Documents (*.pdf *.png *.jpg *.jpeg *.gif *.webp *.txt *.csv *.docx *.xlsx *.pptx *.odt *.ods)')
-        if not file:return
-        path=Path(file)
-        if path.stat().st_size>10*1024*1024:raise Error('Le document dépasse 10 Mo.')
-        self.api.request(f'/tasks/{self.tid}/documents',{'name':path.name,'content':base64.b64encode(path.read_bytes()).decode()});self.open_process(self.pid)
+        snapshot=self.api.request(f'/processes/{self.pid}/quality')
+        task=next((t for t in snapshot['tasks'] if t['id']==self.tid),None)
+        if not task or not task['can_link']:raise Error('Cette tâche est en lecture seule.',403)
+        dialog=Form('Associer des documents','Choisissez des fiches du registre de cet espace. Aucun fichier ne sera copié.',self)
+        choices=QListWidget();choices.setMinimumHeight(230)
+        search=QLineEdit();search.setPlaceholderText('Rechercher une référence ou un intitulé…')
+        for doc in snapshot['documents']:
+            item=QListWidgetItem(doc['reference']+' · '+doc['title'])
+            item.setData(Qt.UserRole,doc['id']);item.setFlags(Qt.ItemIsEnabled|Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if self.tid in doc['task_ids'] else Qt.Unchecked)
+            item.setToolTip(doc['location'] or 'Aucun fichier renseigné dans le registre.');choices.addItem(item)
+        def filter_docs(value):
+            for i in range(choices.count()):choices.item(i).setHidden(value.casefold() not in choices.item(i).text().casefold())
+        search.textChanged.connect(filter_docs)
+        dialog.form.addRow(search);dialog.form.addRow(choices)
+        if not snapshot['documents']:dialog.form.addRow(label('Créez d’abord une fiche dans l’onglet Registre qualité.','subtitle',True))
+        def save():
+            try:
+                from quality_ui import checked_ids
+                self.api.request(f'/tasks/{self.tid}/quality-documents',dict(document_ids=checked_ids(choices),version=task['version']))
+                dialog.accept()
+            except Error as error:dialog.report_error(error)
+        dialog.save=save
+        if dialog.exec()==QDialog.Accepted:self.open_process(self.pid)
+
+    def unlink_document(self):
+        selected=self.selected_doc()
+        if not self.tid or not selected or selected[0]!='quality':return
+        if not self.confirm('Retirer le lien','Retirer ce document de cette tâche ? La fiche du registre et le fichier partagé sont conservés.'):return
+        # Utilise la version affichée : une modification concurrente exige une actualisation.
+        task=next(t for t in self.detail['tasks'] if t['id']==self.tid)
+        ids=[d['id'] for d in self.detail.get('registry_documents',[]) if self.tid in d['task_ids'] and d['id']!=selected[1]]
+        self.api.request(f'/tasks/{self.tid}/quality-documents',dict(document_ids=ids,version=task['version']))
+        self.open_process(self.pid)
 
     def open_document(self):
-        did=self.selected_doc()
-        if not did:return
-        d=self.api.request(f'/documents/{did}');folder=Path(self.temp.name)/str(did);folder.mkdir(exist_ok=True);path=folder/d['name'];path.write_bytes(base64.b64decode(d['content']))
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):raise Error('Aucun lecteur associé. Utilisez « Enregistrer une copie ».')
-
-    def save_document(self):
-        did=self.selected_doc()
-        if not did:return
-        d=self.api.request(f'/documents/{did}');file,_=QFileDialog.getSaveFileName(self,'Enregistrer une copie',d['name'])
-        if file:Path(file).write_bytes(base64.b64decode(d['content']));self.statusBar().showMessage('Copie enregistrée : '+file)
+        selected=self.selected_doc()
+        if not selected:return
+        kind,did=selected
+        if kind=='quality':
+            data=self.api.request(f'/processes/{self.pid}/quality/documents/{did}/location')
+            from shared_files import shared_path
+            path=Path(shared_path(data['location']))
+            if not path.is_file():
+                raise Error('Fichier introuvable ou inaccessible. Vérifiez les droits du partage ou corrigez « Emplacement GED / lien » dans le registre qualité.')
+        else:
+            # Lecture transitoire des anciennes copies, jusqu’au nettoyage administrateur.
+            data=self.api.request(f'/documents/{did}');folder=Path(self.temp.name)/str(did);folder.mkdir(exist_ok=True)
+            path=folder/data['name'];path.write_bytes(base64.b64decode(data['content']))
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):raise Error('Aucun logiciel associé à ce type de fichier sur ce poste.')
 
     def show_comments(self):
         if not self.tid:return

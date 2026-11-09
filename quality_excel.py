@@ -224,7 +224,7 @@ def _documents(book):
     rows = _rows(cells)
     header, columns = _header(rows, {'reference', 'type', 'processus', 'n'})
     fields = {'title': 'intituledudocument', 'doc_type': 'type', 'process_code': 'processus',
-              'indice': 'indice', 'writer': 'redacteur', 'approver': 'approbateur',
+              'indice': 'indice', 'writer': 'redacteur', 'verifier': 'verificateur', 'approver': 'approbateur',
               'status': 'statut', 'classification': 'classification', 'location': 'emplacementgedlien'}
     documents = []
     for row_number, row in sorted(rows.items()):
@@ -257,7 +257,7 @@ def _history(book):
     rows = _rows(cells)
     header, columns = _header(rows, {'reference', 'indice', 'datedeffet'})
     fields = {'reference': 'reference', 'title': 'intituleauto', 'indice': 'indice',
-              'nature': 'naturedelamodification', 'reason': 'motif', 'writer': 'redacteur', 'approver': 'approbateur'}
+              'nature': 'naturedelamodification', 'reason': 'motif', 'writer': 'redacteur', 'verifier': 'verificateur', 'approver': 'approbateur'}
     result = []
     for row_number, row in sorted(rows.items()):
         if row_number <= header or not row.get(columns['reference']):

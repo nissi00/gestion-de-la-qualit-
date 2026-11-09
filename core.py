@@ -264,6 +264,7 @@ class Store:
 
     def detail(self,token,pid,archived=False):
         with self.connect() as c:
+            c.execute('BEGIN')
             u=self.user(c,token)
             p,manager=self.access(c,u,pid)
             members=[dict(r) for r in c.execute('SELECT u.id,u.name,u.email,u.active FROM members m JOIN users u ON u.id=m.uid WHERE m.pid=? ORDER BY u.name',(pid,))]
@@ -272,11 +273,20 @@ class Store:
                     FROM tasks t JOIN users u ON u.id=t.assignee WHERE t.pid=?'''+task_filter+' ORDER BY t.start,t.id',(pid,))]
             docs=[dict(r) for r in c.execute('''SELECT d.id,d.tid,d.name,d.size,d.created,u.name AS author,t.title AS task_title FROM documents d
                     JOIN users u ON u.id=d.author JOIN tasks t ON t.id=d.tid WHERE t.pid=?'''+task_filter+' ORDER BY d.id DESC',(pid,))]
+            registry_docs=[dict(r) for r in c.execute(
+                'SELECT id,reference,title,indice,location FROM quality_documents WHERE pid=? ORDER BY reference,id',(pid,))]
+            for doc in registry_docs:
+                doc['task_ids']=self.quality._task_ids(c,doc['id'])
+            for task in tasks:
+                linked=[doc for doc in registry_docs if task['id'] in doc['task_ids']]
+                task['legacy_doc_count']=task['doc_count']
+                task['doc_count']+=len(linked)
+                task['available_doc_count']=self._available_documents(c,task['id'])
             comments=[dict(r) for r in c.execute('''SELECT co.*,u.name AS author_name FROM comments co JOIN users u ON u.id=co.author
                     JOIN tasks t ON t.id=co.tid WHERE t.pid=?'''+task_filter+' ORDER BY co.id DESC',(pid,))]
             audit=[dict(r) for r in c.execute('''SELECT a.action,a.created,COALESCE(u.name,'Système') AS author FROM audit a LEFT JOIN users u ON u.id=a.uid
                     WHERE a.pid=? ORDER BY a.id DESC LIMIT 100''',(pid,))]
-            return dict(process=p,manager=bool(manager and not p['archived']),can_manage=bool(manager),members=members,tasks=tasks,documents=docs,comments=comments,audit=audit)
+            return dict(process=p,manager=bool(manager and not p['archived']),can_manage=bool(manager),members=members,tasks=tasks,documents=docs,registry_documents=registry_docs,comments=comments,audit=audit)
 
     def directory(self,token):
         with self.connect() as c:
@@ -371,7 +381,7 @@ class Store:
             if uid==u['id']:
                 raise Error('Vous ne pouvez pas supprimer votre propre compte.',409)
             references=[('processes','owner_id'),('members','uid'),('tasks','assignee'),('documents','author'),('comments','author'),('audit','uid'),
-                        ('quality_documents','created_by'),('quality_history','actor_id')]
+                        ('quality_documents','created_by'),('quality_history','actor_id'),('quality_task_links','created_by')]
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_outbox'").fetchone():
                 references.append(('mail_outbox','uid'))
             if any(c.execute(f'SELECT 1 FROM {table} WHERE {column}=?',(uid,)).fetchone() for table,column in references):
@@ -617,8 +627,8 @@ class Store:
                     if date.fromisoformat(row['start'])<=end:
                         raise Error('Décalez d’abord la tâche suivante : '+row['title'])
             required=bool(data.get('required_doc'))
-            if required and status=='Terminée' and (not tid or not c.execute('SELECT 1 FROM documents WHERE tid=?',(tid,)).fetchone()):
-                raise Error('Ajoutez le document attendu avant de terminer cette tâche.')
+            if required and status=='Terminée' and (not tid or not self._available_documents(c,tid)):
+                raise Error('Associez le document attendu et renseignez son fichier partagé avant de terminer cette tâche.')
             values=(title,str(data.get('description',''))[:5000],assignee,str(start),str(end),status,progress,required,pred,reminder)
             if tid:
                 cur=c.execute('''UPDATE tasks SET title=?,description=?,assignee=?,start=?,end=?,status=?,progress=?,required_doc=?,
@@ -670,7 +680,7 @@ class Store:
                 raise Error('Restaurez d’abord l’espace parent.',409)
             protected=t['version']!=1 or t['progress']!=0 or t['status']!='À faire'
             protected=protected or any(c.execute(f'SELECT 1 FROM {table} WHERE {column}=?',(tid,)).fetchone()
-                                      for table,column in [('documents','tid'),('comments','tid'),('tasks','predecessor')])
+                                      for table,column in [('documents','tid'),('quality_task_links','tid'),('comments','tid'),('tasks','predecessor')])
             has_outbox=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_outbox'").fetchone()
             if has_outbox and c.execute('SELECT 1 FROM mail_outbox WHERE tid=? AND attempts>0',(tid,)).fetchone():
                 protected=True
@@ -682,6 +692,17 @@ class Store:
             c.execute('DELETE FROM tasks WHERE id=?',(tid,))
             self.audit(c,u['id'],t['pid'],'Suppression de la tâche vierge : '+t['title'])
             return {'ok':True}
+
+    def _available_documents(self,c,tid):
+        from shared_files import shared_path
+        count=c.execute('SELECT COUNT(*) FROM documents WHERE tid=?',(tid,)).fetchone()[0]
+        for row in c.execute('SELECT q.location FROM quality_documents q JOIN quality_task_links l ON l.did=q.id WHERE l.tid=?',(tid,)):
+            try:
+                shared_path(row['location'])
+                count+=1
+            except Error:
+                pass
+        return count
 
     def upload(self,token,tid,data):
         name=text(data,'name',180)
@@ -700,6 +721,8 @@ class Store:
                 c.execute('BEGIN IMMEDIATE')
                 u=self.user(c,token)
                 t,_=self.task_access(c,u,tid,True)
+                if c.execute("SELECT 1 FROM document_settings WHERE key='links_only'").fetchone():
+                    raise Error('Le dépôt de copies est désactivé. Mettez à jour le client puis associez un document du registre.',409)
                 path.write_bytes(raw)
                 did=c.execute('INSERT INTO documents(tid,name,storage,size,author,created) VALUES(?,?,?,?,?,?)',(tid,name,storage,len(raw),u['id'],stamp())).lastrowid
                 self.audit(c,u['id'],t['pid'],'Ajout du document : '+name)

@@ -24,7 +24,7 @@ Le logo global est stocké dans la table `branding`, donc inclus dans la sauvega
 
 `planning_pdf.py` utilise QPdfWriter/QPainter déjà inclus dans PySide6, sans Office ni nouvelle bibliothèque. L’export est local, vectoriel, paginé et écrit via QSaveFile. Le client vérifie ses droits sur l’espace avant l’export, puis lit le logo. Les anciennes versions serveur restent utilisables : le formulaire masque les nouveaux champs et le PDF utilise le nom de l’entreprise. Une nouvelle version serveur est nécessaire pour enregistrer le logo et les attributs d’espace. Voir [le guide du planning](GESTION_ET_PLANNING.md).
 
-Interface native PySide6 sur les postes ; API JSON Python sur une machine centrale ; SQLite et documents sur le disque local de cette machine. Aucune page web, aucun hébergeur externe ni domaine public requis. Le démonstrateur lance le service sur `127.0.0.1`, sur un port libre. Le mode partagé lance un service distinct qui reste actif indépendamment des fenêtres des utilisateurs.
+Interface native PySide6 sur les postes ; API JSON Python sur une machine centrale ; SQLite sur le disque local de cette machine ; documents liés sur le serveur commun, ouverts directement par les postes. Les anciennes copies déposées peuvent être retirées après sauvegarde avec la commande de maintenance du guide du registre. Aucune page web, aucun hébergeur externe ni domaine public requis. Le démonstrateur lance le service sur `127.0.0.1`, sur un port libre. Le mode partagé lance un service distinct qui reste actif indépendamment des fenêtres des utilisateurs.
 
 Créer une installation séparée de la démonstration, sans `--demo`. Initialiser le premier compte sur le serveur :
 
@@ -117,3 +117,11 @@ python tests/gui_smoke.py
 
 Les vérifications utilisent des données temporaires indépendantes des données de démonstration.
 
+
+## Documents liés au registre
+
+`quality_task_links` stocke les associations tâche/fiche (plusieurs à plusieurs). Le service contrôle les espaces, les droits d’édition des tâches et les versions concurrentes. `quality_documents.verifier` et `quality_history.verifier` sont des colonnes additives avec valeur vide par défaut. La saisie de noms ne vaut pas validation. Les chemins partagés sont validés sans accès réseau du serveur. `shared_files.py` convertit les lecteurs réseau sur le client Windows et restreint l’ouverture à des fichiers documentaires UNC.
+
+L’API `POST /tasks/{tid}/quality-documents` remplace les associations avec `document_ids` et la `version` de la tâche. `task_ids`, facultatif dans la modification d’une fiche, permet la même opération depuis le registre. Les changements incrémentent les versions des tâches concernées et, depuis le Gantt, celles des fiches concernées. `GET /processes/{pid}/quality/documents/{did}/location` exige une session autorisée avant de retourner le chemin actuel, jamais le contenu du fichier.
+
+`document_maintenance.py` fournit un verrou local partagé avec le service et un nettoyage explicite avec sauvegarde préalable, audit et file persistante pour les suppressions physiques interrompues. Ne jamais utiliser la commande sur une base partagée ouverte par plusieurs serveurs. Arrêter les anciens services avant le premier nettoyage. Le marqueur `document_settings.links_only` interdit les nouveaux dépôts après la transition. Le schéma de distribution reste `data_schema: 1` (ajouts compatibles) ; un retour fonctionnel aux dépôts nécessite une restauration cohérente. Voir [la procédure complète](REGISTRE_QUALITE.md).

@@ -204,7 +204,7 @@ def _rows(painter, data, start, days, day_width, rows):
         progress = max(0, min(100, task.get('progress', 0)))
         state = task['status'] + (' · Archivée' if task.get('archived') else '')
         _text(painter, (MARGIN + 10, line_y + 12, NAME_W - 22, 10), f'{state} · {progress} %', 7.5)
-        document_note = f'Pièces jointes : {task.get("doc_count",0)}' if task.get('doc_count') else (
+        document_note = f'Documents associés : {task.get("doc_count",0)}' if task.get('doc_count') else (
             'Document attendu' if task.get('required_doc') else '')
         if document_note:
             _text(painter, (MARGIN + 10, line_y + 22, NAME_W - 22, 10), document_note, 7.5, color='#617688')

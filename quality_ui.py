@@ -2,12 +2,12 @@
 from collections import Counter
 from datetime import date, datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout, QScrollArea,
     QTabWidget, QLineEdit, QTextEdit, QComboBox, QCheckBox, QSpinBox,
     QDialog, QDialogButtonBox, QMessageBox, QFileDialog, QTableWidgetItem,
-    QHeaderView, QAbstractItemView, QApplication, QTableWidget,
+    QHeaderView, QAbstractItemView, QApplication, QTableWidget, QListWidget, QListWidgetItem,
 )
 
 from core import Error
@@ -20,14 +20,14 @@ DOCUMENT_COLUMNS = [
     ('reference', 'Référence'), ('title', 'Intitulé'), ('doc_type', 'Type'),
     ('process_code', 'Processus'), ('number', 'N°'), ('indice', 'Indice'),
     ('effect_date', "Date d’effet"), ('writer', 'Rédacteur'),
-    ('approver', 'Approbateur'), ('status', 'Statut'),
+    ('verifier', 'Vérificateur'), ('approver', 'Approbateur'), ('status', 'Statut'),
     ('classification', 'Classification'), ('review_date', 'Prochaine revue'),
     ('review_alert', 'Alerte revue'), ('location', 'Emplacement GED / lien'),
 ]
 HISTORY_COLUMNS = [
     ('reference', 'Référence'), ('title', 'Intitulé'), ('indice', 'Indice'),
     ('effect_date', "Date d’effet"), ('nature', 'Nature de la modification'),
-    ('reason', 'Motif'), ('writer', 'Rédacteur'), ('approver', 'Approbateur'),
+    ('reason', 'Motif'), ('writer', 'Rédacteur'), ('verifier', 'Vérificateur'), ('approver', 'Approbateur'),
     ('actor_name', 'Saisi par'), ('created_at', 'Date de saisie'),
 ]
 
@@ -219,12 +219,37 @@ class QualityForm(Form):
             self.report_error(Error(f'Serveur indisponible : {error}', 503))
         return False
 
+
+def task_choices(tasks, selected):
+    result = QListWidget()
+    result.setMinimumHeight(130)
+    result.setMaximumHeight(220)
+    selected = set(selected)
+    for task in tasks:
+        item = QListWidgetItem(task['title'] + (' · archivée' if task.get('archived') else ''))
+        item.setData(Qt.UserRole, task['id'])
+        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+        item.setCheckState(Qt.Checked if task['id'] in selected else Qt.Unchecked)
+        if not task.get('can_link', False):
+            item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
+            item.setToolTip('Seuls le responsable de la tâche, le coordinateur et l’administrateur peuvent changer ce lien.')
+        result.addItem(item)
+    if not tasks:
+        result.setToolTip('Aucune tâche dans cet espace. Vous pouvez enregistrer sans association.')
+    return result
+
+
+def checked_ids(widget):
+    return [widget.item(i).data(Qt.UserRole) for i in range(widget.count())
+            if widget.item(i).checkState() == Qt.Checked]
+
+
 class DocumentForm(QualityForm):
     def __init__(self, owner, document=None):
         self.document = document
         current = document or {}
         super().__init__('Modifier la fiche' if document else 'Nouveau document',
-                         'Le numéro est attribué à l’enregistrement. Les fichiers Word et PDF sont gérés hors de cette application.', owner)
+                         'Le numéro est attribué à l’enregistrement. Les fichiers restent sur le serveur commun.', owner)
         catalogs = owner.snapshot.get('settings', {}).get('catalogs', {})
         if document:
             self.form.addRow('Référence actuelle', label(current.get('reference', '')))
@@ -238,22 +263,41 @@ class DocumentForm(QualityForm):
         self.effect_date.setPlaceholderText('jj/mm/aaaa, facultatif')
         people = catalogs.get('people', [])
         self.writer = combo(people, current.get('writer', ''), editable=True)
+        self.verifier = combo(people, current.get('verifier', ''), editable=True)
         self.approver = combo(people, current.get('approver', ''), editable=True)
         self.status = combo(catalogs.get('statuses', STATUSES), current.get('status', ''))
         self.classification = combo(catalogs.get('classifications', []), current.get('classification', ''))
         self.location = QLineEdit(current.get('location', ''))
-        self.location.setPlaceholderText('Chemin GED ou lien déclaré ; aucun fichier n’est joint')
+        self.location.setPlaceholderText(r'\\serveur\partage\dossier\document.docx')
         for caption, field in [
             ('Type *', self.doc_type), ('Processus *', self.process_code),
             ('Intitulé *', self.title), ('Indice', self.indice),
             ("Date d’effet", self.effect_date), ('Rédacteur', self.writer),
-            ('Approbateur', self.approver), ('Statut', self.status),
+            ('Vérificateur', self.verifier), ('Approbateur', self.approver), ('Statut', self.status),
             ('Classification', self.classification), ('Emplacement GED / lien', self.location),
         ]:
-            self.form.addRow(caption, field)
+            if field is not self.verifier or 'document_verifier' in owner.snapshot.get('features', []):
+                self.form.addRow(caption, field)
+        self.task_links = None
+        if 'registry_task_links' in owner.snapshot.get('features', []):
+            browse = button('Choisir le fichier partagé…', self.browse_location)
+            self.form.addRow('', browse)
+            if document:
+                self.task_links = task_choices(owner.snapshot.get('tasks', []), current.get('task_ids', []))
+                self.form.addRow('Tâches associées (facultatif)', self.task_links)
+                self.form.addRow(label('Décochez pour retirer un lien. Les tâches grisées sont en lecture seule.', 'subtitle', True))
         if document:
             self.form.addRow(label('L’indice se modifie par « Nouvelle révision ». La date d’effet peut être corrigée ici.', 'subtitle', True))
         self.buttons.button(QDialogButtonBox.Save).setEnabled(owner.can_edit)
+
+    def browse_location(self):
+        name, _ = QFileDialog.getOpenFileName(self, 'Fichier du serveur commun', self.location.text())
+        if name:
+            try:
+                from shared_files import portable_path
+                self.location.setText(portable_path(name))
+            except Error as error:
+                self.report_error(error)
 
     def save(self):
         if not self.owner.can_edit:
@@ -266,6 +310,18 @@ class DocumentForm(QualityForm):
             status=self.status.currentText(), classification=self.classification.currentText(),
             location=self.location.text().strip(),
         )
+        if 'document_verifier' in self.owner.snapshot.get('features', []):
+            payload['verifier'] = self.verifier.currentText().strip()
+        if self.task_links is not None:
+            payload['task_ids'] = checked_ids(self.task_links)
+        if ('registry_task_links' in self.owner.snapshot.get('features', []) and payload['location']
+                and payload['location'] != (self.document or {}).get('location', '')):
+            try:
+                from shared_files import portable_path
+                payload['location'] = portable_path(payload['location'])
+            except Error as error:
+                self.report_error(error)
+                return
         if not payload['title'] or not payload['doc_type'] or not payload['process_code']:
             self.error.setText('L’intitulé, le type et le processus sont obligatoires.')
             return
@@ -313,13 +369,15 @@ class RevisionForm(QualityForm):
         self.nature.setMaximumHeight(100)
         self.reason = combo(catalogs.get('reasons', []))
         self.writer = combo(catalogs.get('people', []), document.get('writer', ''), editable=True)
+        self.verifier = combo(catalogs.get('people', []), document.get('verifier', ''), editable=True)
         self.approver = combo(catalogs.get('people', []), document.get('approver', ''), editable=True)
         for caption, field in [
             ('Nouvel indice *', self.indice), ("Date d’effet *", self.effect_date),
             ('Nouveau statut *', self.status), ('Nature de la modification *', self.nature),
-            ('Motif *', self.reason), ('Rédacteur *', self.writer), ('Approbateur *', self.approver),
+            ('Motif *', self.reason), ('Rédacteur *', self.writer), ('Vérificateur', self.verifier), ('Approbateur *', self.approver),
         ]:
-            self.form.addRow(caption, field)
+            if field is not self.verifier or 'document_verifier' in owner.snapshot.get('features', []):
+                self.form.addRow(caption, field)
         self.buttons.button(QDialogButtonBox.Save).setEnabled(owner.can_edit)
 
     def save(self):
@@ -330,6 +388,8 @@ class RevisionForm(QualityForm):
                        status=self.status.currentData(), nature=self.nature.toPlainText().strip(),
                        reason=self.reason.currentText().strip(), writer=self.writer.currentText().strip(),
                        approver=self.approver.currentText().strip(), version=self.document['version'])
+        if 'document_verifier' in self.owner.snapshot.get('features', []):
+            payload['verifier'] = self.verifier.currentText().strip()
         if not all(payload[k] for k in ('indice', 'effect_date', 'status', 'nature', 'reason', 'writer', 'approver')):
             self.error.setText('Renseignez l’indice, la date, le nouveau statut, la nature, le motif, le rédacteur et l’approbateur.')
             return
@@ -386,7 +446,8 @@ class SettingsForm(QualityForm):
         for key, title in [('title', 'Intitulé du registre'), ('reference', 'Référence'),
                            ('indice', 'Indice'), ('effect_date', "Date d’effet"),
                            ('classification', 'Classification'), ('writer', 'Rédacteur'),
-                           ('approver', 'Approbateur')]:
+                           ('verifier', 'Vérificateur'), ('approver', 'Approbateur')]:
+            if key=='verifier' and 'document_verifier' not in owner.snapshot.get('features', []):continue
             field = QLineEdit(day(cover.get(key)) if key == 'effect_date' else text_value(cover.get(key)))
             if key == 'effect_date':
                 field.setPlaceholderText('jj/mm/aaaa, facultatif')
@@ -440,6 +501,7 @@ class SettingsForm(QualityForm):
 
 
 class QualityPanel(QWidget):
+    changed = Signal()
     def __init__(self, api, pid, parent=None):
         super().__init__(parent)
         self.api, self.pid = api, pid
@@ -532,7 +594,7 @@ class QualityPanel(QWidget):
         history_filters.addWidget(self.history_search, 1)
         history_filters.addWidget(self.history_reference)
         history_layout.addLayout(history_filters)
-        self.history_table = readonly_table(HISTORY_COLUMNS, 'quality_history', 9, Qt.DescendingOrder)
+        self.history_table = readonly_table(HISTORY_COLUMNS, 'quality_history', len(HISTORY_COLUMNS)-1, Qt.DescendingOrder)
         history_layout.addWidget(self.history_table, 1)
         self.history_count = label('', 'subtitle')
         history_layout.addWidget(self.history_count)
@@ -550,10 +612,10 @@ class QualityPanel(QWidget):
         help_layout.addWidget(label('Mode d’emploi', 'cardTitle'))
         for title, text in [
             ('Référencer un document', 'La référence associe le type, le code processus et un numéro. Le numéro est attribué à la sauvegarde ; l’aperçu de la prochaine référence ne le réserve pas. Une révision conserve la référence. Changer le type ou le processus demande une confirmation.'),
-            ('Déclarer une révision', 'Modifiez les fichiers Word ou PDF hors de l’application puis renseignez la fiche de révision : indice, date d’effet, statut, nature et motif. Les rédacteurs et approbateurs sont des noms déclarés ; aucun circuit de vérification ou d’approbation par compte n’est ajouté.'),
+            ('Déclarer une révision', 'Modifiez les fichiers Word ou PDF hors de l’application puis renseignez la fiche de révision : indice, date d’effet, statut, nature et motif. Les rédacteurs, vérificateurs et approbateurs sont des noms déclarés ; aucun circuit de vérification ou d’approbation par compte n’est ajouté.'),
             ('Rendre obsolète', 'Modifiez le statut de la fiche en « Obsolète ». La ligne et son historique restent consultables. Il n’y a pas de suppression ni de réutilisation des numéros.'),
             ('Suivre les revues', 'La prochaine revue est calculée à partir de la date d’effet, avec une périodicité de 36 mois par défaut, réglable. Une alerte est présentée dans les 90 jours avant l’échéance et en cas de retard. Une date d’effet absente laisse la revue non calculée.'),
-            ('Emplacement et import', 'L’emplacement GED ou le lien est une indication textuelle. L’application n’héberge aucun fichier Word ou PDF. L’import Excel reprend seulement les métadonnées du registre dans un registre vide, sans exécuter de macros. Le fichier Excel source n’est pas conservé sur le serveur.'),
+            ('Emplacement et import', 'Renseignez le fichier du serveur commun dans « Emplacement GED / lien ». « Ouvrir » dans le planning ouvre cet original. Enregistrer dans Word modifie ce fichier partagé. Le registre se met à jour manuellement. L’import Excel reprend seulement les métadonnées du registre dans un registre vide, sans exécuter de macros. Le fichier Excel source n’est pas conservé sur le serveur.'),
         ]:
             help_layout.addWidget(label(title, 'eyebrow'))
             help_layout.addWidget(label(text, wrap=True))
@@ -774,7 +836,7 @@ class QualityPanel(QWidget):
         fields.setVerticalSpacing(18)
         for key, caption in [('title', 'Intitulé'), ('reference', 'Référence'), ('indice', 'Indice'),
                              ('effect_date', "Date d’effet"), ('classification', 'Classification'),
-                             ('writer', 'Rédacteur'), ('approver', 'Approbateur')]:
+                             ('writer', 'Rédacteur'), ('verifier', 'Vérificateur'), ('approver', 'Approbateur')]:
             value = day(cover.get(key)) if key == 'effect_date' else text_value(cover.get(key))
             fields.addRow(caption, label(value or '—', wrap=True))
         self.cover_layout.addLayout(fields)
@@ -861,6 +923,7 @@ class QualityPanel(QWidget):
                 serial = self._restore_serial
                 QTimer.singleShot(0, lambda: self.select_document(saved_id)
                                   if serial == self._restore_serial else None)
+            if loaded:self.changed.emit()
         form.deleteLater()
 
     def open_new_document(self):

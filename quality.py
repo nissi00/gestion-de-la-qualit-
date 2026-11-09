@@ -19,8 +19,8 @@ CODE = re.compile(r'[A-Z0-9][A-Z0-9&_.]{0,31}\Z')
 MAX_ROWS = 5000
 MAX_NUMBER = 999999999
 FIELDS = ('doc_type', 'process_code', 'title', 'indice', 'effect_date', 'writer',
-          'approver', 'status', 'classification', 'location')
-LIMITS = {'title': 500, 'indice': 40, 'writer': 200, 'approver': 200,
+          'verifier', 'approver', 'status', 'classification', 'location')
+LIMITS = {'title': 500, 'indice': 40, 'writer': 200, 'verifier': 200, 'approver': 200,
           'status': 80, 'classification': 80, 'location': 2000,
           'nature': 500, 'reason': 500, 'actor_name': 200, 'reference': 100}
 
@@ -51,7 +51,7 @@ def default_settings():
                     'Mise en obsolescence'],
         'people': []},
         'cover': {key: '' for key in ('title', 'reference', 'indice', 'effect_date',
-                                     'classification', 'writer', 'approver')}}
+                                     'classification', 'writer', 'verifier', 'approver')}}
 
 
 def next_index(value):
@@ -152,7 +152,7 @@ def _settings(data):
     cover_raw = _object(data.get('cover'), 'informations de couverture')
     cover = {k: (_date(cover_raw.get(k, '')) if k == 'effect_date'
                  else _string(cover_raw.get(k, ''), k))
-             for k in ('title', 'reference', 'indice', 'effect_date', 'classification', 'writer', 'approver')}
+             for k in ('title', 'reference', 'indice', 'effect_date', 'classification', 'writer', 'verifier', 'approver')}
     if cover['classification'] and cover['classification'] not in catalogs['classifications']:
         raise Error('Classement de couverture absent du catalogue.')
     return {'review_months': months, 'catalogs': catalogs, 'cover': cover}
@@ -188,6 +188,14 @@ class QualityStore:
                     actor_id INTEGER REFERENCES users(id),actor_name TEXT NOT NULL,
                     created_at TEXT NOT NULL,old_snapshot TEXT NOT NULL DEFAULT '{}',
                     title TEXT NOT NULL DEFAULT '');
+                CREATE TABLE IF NOT EXISTS quality_task_links(
+                    tid INTEGER NOT NULL REFERENCES tasks(id),
+                    did INTEGER NOT NULL REFERENCES quality_documents(id),
+                    created_by INTEGER REFERENCES users(id),created_at TEXT NOT NULL,
+                    PRIMARY KEY(tid,did));
+                CREATE INDEX IF NOT EXISTS quality_task_links_did ON quality_task_links(did);
+                CREATE TABLE IF NOT EXISTS document_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS legacy_cleanup_pending(storage TEXT PRIMARY KEY);
                 CREATE INDEX IF NOT EXISTS quality_documents_pid ON quality_documents(pid);
                 CREATE INDEX IF NOT EXISTS quality_history_pid ON quality_history(pid);
                 CREATE INDEX IF NOT EXISTS quality_references_pid ON quality_references(pid);
@@ -195,6 +203,10 @@ class QualityStore:
             c.execute('BEGIN IMMEDIATE')
             if 'title' not in {row['name'] for row in c.execute('PRAGMA table_info(quality_history)')}:
                 c.execute("ALTER TABLE quality_history ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+
+            for table in ('quality_documents', 'quality_history'):
+                if 'verifier' not in {row['name'] for row in c.execute(f'PRAGMA table_info({table})')}:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN verifier TEXT NOT NULL DEFAULT ''")
 
     def _access(self, c, token, pid, write=False, manage=False):
         _integer(pid, 'pid')
@@ -215,6 +227,66 @@ class QualityStore:
             raise Error('Fiche documentaire introuvable dans cet espace.', 404)
         return dict(row)
 
+    @staticmethod
+    def _ids(values):
+        if type(values) is not list or len(values) > MAX_ROWS:
+            raise Error('Une liste de 5000 associations maximum est attendue.')
+        result = {_integer(value, 'association') for value in values}
+        if len(result) != len(values):
+            raise Error('Une association ne peut pas être répétée.')
+        return result
+
+    @staticmethod
+    def _task_ids(c, did):
+        return [r[0] for r in c.execute('SELECT tid FROM quality_task_links WHERE did=? ORDER BY tid', (did,))]
+
+    def _replace_tasks(self, c, user, pid, did, values):
+        desired, existing = self._ids(values), set(self._task_ids(c, did))
+        # Ne contrôle que les changements : les liens de tâches archivées restent consultables.
+        for tid in desired ^ existing:
+            task, _ = self.store.task_access(c, user, tid, edit=True)
+            if task['pid'] != pid:
+                raise Error('Le document et la tâche doivent appartenir au même espace.', 403)
+        for tid in existing - desired:
+            c.execute('DELETE FROM quality_task_links WHERE tid=? AND did=?', (tid, did))
+        for tid in desired - existing:
+            c.execute('INSERT INTO quality_task_links(tid,did,created_by,created_at) VALUES(?,?,?,?)',
+                      (tid, did, user['id'], stamp()))
+        for tid in desired ^ existing:
+            c.execute('UPDATE tasks SET version=version+1 WHERE id=?', (tid,))
+            self.store.audit(c, user['id'], pid,
+                             f'Association documentaire modifiée : tâche #{tid}, fiche #{did}')
+
+    def link_task(self, token, tid, data):
+        """Remplacement atomique des liens d'une tâche, sans transfert de fichier."""
+        data = _object(data)
+        with self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            user = self.store.user(c, token)
+            task, _ = self.store.task_access(c, user, _integer(tid, 'tid'), edit=True)
+            self._version(data, task)
+            desired = self._ids(data.get('document_ids'))
+            existing = {r[0] for r in c.execute('SELECT did FROM quality_task_links WHERE tid=?', (tid,))}
+            # Valide la totalité avant toute écriture ; aucun lien entre espaces.
+            for did in desired:
+                self._document(c, task['pid'], did)
+            for did in desired ^ existing:
+                current = set(self._task_ids(c, did))
+                current.add(tid) if did in desired else current.discard(tid)
+                self._replace_tasks(c, user, task['pid'], did, sorted(current))
+                c.execute('UPDATE quality_documents SET version=version+1,updated_at=? WHERE id=?', (stamp(), did))
+            return {'ok': True, 'document_ids': sorted(desired),
+                    'version': c.execute('SELECT version FROM tasks WHERE id=?', (tid,)).fetchone()[0]}
+
+    def location(self, token, pid, did):
+        with self.store.connect() as c:
+            self._access(c, token, pid)
+            doc = self._document(c, pid, did)
+            if not doc['location']:
+                raise Error('Aucun fichier renseigné. Complétez « Emplacement GED / lien » dans le registre qualité.')
+            from shared_files import shared_path
+            return {'id': did, 'reference': doc['reference'], 'location': shared_path(doc['location'])}
+
     def _metadata(self, data, settings, old=None):
         data = _object(data)
         values = {key: data.get(key, old[key] if old else ('En rédaction' if key == 'status' else ''))
@@ -234,6 +306,11 @@ class QualityStore:
             raise Error('Statut documentaire absent du catalogue.')
         if values['classification'] and values['classification'] not in cat['classifications']:
             raise Error('Classement absent du catalogue.')
+        if values['location'] and (old is None or values['location'] != old['location']):
+            # Les anciens imports gardent leur texte ; une nouvelle saisie UNC est contrôlée.
+            if values['location'].startswith(('\\\\', '//')):
+                from shared_files import shared_path
+                values['location'] = shared_path(values['location'])
         return values
 
     @staticmethod
@@ -284,10 +361,10 @@ class QualityStore:
 
     def _history(self, c, pid, did, data, actor_id, actor_name, old=None):
         c.execute('''INSERT INTO quality_history(pid,document_id,reference,old_reference,indice,effect_date,
-                      nature,reason,writer,approver,actor_id,actor_name,created_at,old_snapshot,title)
-                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                      nature,reason,writer,verifier,approver,actor_id,actor_name,created_at,old_snapshot,title)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                   (pid, did, data['reference'], data.get('old_reference', ''), data['indice'], data['effect_date'],
-                   data['nature'], data['reason'], data['writer'], data['approver'], actor_id, actor_name,
+                   data['nature'], data['reason'], data['writer'], data.get('verifier', ''), data['approver'], actor_id, actor_name,
                    data.get('created_at') or stamp(), json.dumps(old or {}, ensure_ascii=False),
                    data.get('title', old.get('title', '') if old else '')))
 
@@ -302,10 +379,16 @@ class QualityStore:
         with self.store.connect() as c:
             # Une même vue SQLite pour les fiches, compteurs et paramètres.
             c.execute('BEGIN')
-            _, p, manager = self._access(c, token, pid)
+            u, p, manager = self._access(c, token, pid)
             settings = self._get_settings(c, pid)
             docs = [self._render(dict(row), settings) for row in c.execute(
                 'SELECT * FROM quality_documents WHERE pid=? ORDER BY reference,id', (pid,))]
+            for doc in docs:
+                doc['task_ids'] = self._task_ids(c, doc['id'])
+            tasks = [dict(row) for row in c.execute(
+                'SELECT id,title,assignee,archived,version FROM tasks WHERE pid=? ORDER BY start,id', (pid,))]
+            for task in tasks:
+                task['can_link'] = not p['archived'] and not task['archived'] and (manager or task['assignee'] == u['id'])
             titles = {doc['id']: doc['title'] for doc in docs}
             history = []
             for row in c.execute('SELECT * FROM quality_history WHERE pid=? ORDER BY id DESC', (pid,)):
@@ -323,7 +406,7 @@ class QualityStore:
                     numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
                                         reference=_reference(kind['code'], process['code'], n)))
             return {'process': p, 'can_edit': not bool(p['archived']), 'can_manage': bool(manager),
-                    'documents': docs, 'history': history, 'settings': settings, 'next_numbers': numbers,
+                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier'], 'history': history, 'settings': settings, 'next_numbers': numbers,
                     'stats': {'total': len(docs), 'by_status': by_status,
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
                               'due_soon': sum(d['review_alert'] == '< 3 mois' for d in docs),
@@ -357,25 +440,28 @@ class QualityStore:
             self._render(values, settings)
             if old:
                 c.execute('''UPDATE quality_documents SET reference=?,number=?,doc_type=?,process_code=?,title=?,indice=?,
-                             effect_date=?,writer=?,approver=?,status=?,classification=?,location=?,version=version+1,updated_at=?
+                             effect_date=?,writer=?,verifier=?,approver=?,status=?,classification=?,location=?,version=version+1,updated_at=?
                              WHERE id=?''', (reference, n, *(values[k] for k in FIELDS), now, did))
             else:
                 try:
                     did = c.execute('''INSERT INTO quality_documents(pid,reference,number,doc_type,process_code,title,indice,
-                                      effect_date,writer,approver,status,classification,location,created_by,created_at,updated_at)
-                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                                      effect_date,writer,verifier,approver,status,classification,location,created_by,created_at,updated_at)
+                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                                     (pid, reference, n, *(values[k] for k in FIELDS), u['id'], now, now)).lastrowid
                 except sqlite3.IntegrityError:
                     raise Error('Cette référence est déjà utilisée dans l’entreprise.', 409)
             self._reserve(c, pid, reference, did)
+            if 'task_ids' in data:
+                self._replace_tasks(c, u, pid, did, data['task_ids'])
             if changed_pair:
                 self._history(c, pid, did, dict(reference=reference, old_reference=old['reference'],
                               indice=values['indice'], effect_date=values['effect_date'], nature='Changement de référence',
                               reason='Changement de référence' if 'Changement de référence' in settings['catalogs']['reasons'] else '',
-                              writer=values['writer'], approver=values['approver']),
+                              writer=values['writer'], verifier=values['verifier'], approver=values['approver']),
                               u['id'], u['name'], old)
             self.store.audit(c, u['id'], pid, ('Modification de la fiche documentaire ' if old else 'Création de la fiche documentaire ') + reference)
             doc = self._render(self._document(c, pid, did), settings)
+            doc['task_ids'] = self._task_ids(c, did)
             return {'ok': True, 'id': did, 'reference': reference, 'version': doc['version'], 'document': doc}
 
     def revise_document(self, token, pid, did, data):
@@ -389,6 +475,7 @@ class QualityStore:
             required = ('indice', 'effect_date', 'status', 'nature', 'reason', 'writer', 'approver')
             revision = {key: (_date(data.get(key), required=True) if key == 'effect_date'
                               else _string(data.get(key), key, True)) for key in required}
+            revision['verifier'] = _string(data.get('verifier', old['verifier']), 'verifier')
             revision['indice'] = _string(revision['indice'].upper(), 'indice', True)
             if revision['indice'] == old['indice'].upper():
                 raise Error('Le nouvel indice doit être différent de l’indice actuel.')
@@ -399,14 +486,15 @@ class QualityStore:
             for key in ('reference', 'number', 'doc_type', 'process_code', 'title', 'classification', 'location'):
                 if key in data and (type(data[key]) is not type(old[key]) or data[key] != old[key]):
                     raise Error('Une révision conserve la référence, le titre, le classement et le lien de la fiche.')
-            merged = self._metadata({**old, **{k: revision[k] for k in ('indice', 'effect_date', 'status', 'writer', 'approver')}}, settings)
+            merged = self._metadata({**old, **{k: revision[k] for k in ('indice', 'effect_date', 'status', 'writer', 'verifier', 'approver')}}, settings)
             self._render(merged, settings)
-            c.execute('''UPDATE quality_documents SET indice=?,effect_date=?,status=?,writer=?,approver=?,
+            c.execute('''UPDATE quality_documents SET indice=?,effect_date=?,status=?,writer=?,verifier=?,approver=?,
                          version=version+1,updated_at=? WHERE id=?''',
-                      (*(revision[k] for k in ('indice', 'effect_date', 'status', 'writer', 'approver')), stamp(), did))
+                      (*(revision[k] for k in ('indice', 'effect_date', 'status', 'writer', 'verifier', 'approver')), stamp(), did))
             self._history(c, pid, did, {**revision, 'reference': old['reference']}, u['id'], u['name'], old)
             self.store.audit(c, u['id'], pid, 'Déclaration de révision documentaire ' + old['reference'] + ' — indice ' + revision['indice'])
             doc = self._render(self._document(c, pid, did), settings)
+            doc['task_ids'] = self._task_ids(c, did)
             return {'ok': True, 'id': did, 'reference': old['reference'], 'version': doc['version'], 'document': doc}
 
     def _save_settings(self, c, pid, settings):
@@ -468,7 +556,7 @@ class QualityStore:
                 docs.append({**values, 'number': n, 'reference': ref})
             for raw in history_raw:
                 raw = _object(raw, 'lignes historiques')
-                row = {key: _string(raw.get(key, ''), key) for key in ('title', 'indice', 'nature', 'reason', 'writer', 'approver', 'actor_name')}
+                row = {key: _string(raw.get(key, ''), key) for key in ('title', 'indice', 'nature', 'reason', 'writer', 'verifier', 'approver', 'actor_name')}
                 row['effect_date'] = _date(raw.get('effect_date', ''))
                 row['reference'] = _parse_reference(raw.get('reference'))[0]
                 row['old_reference'] = _string(raw.get('old_reference', ''), 'reference')
@@ -486,8 +574,8 @@ class QualityStore:
             for doc in docs:
                 try:
                     did = c.execute('''INSERT INTO quality_documents(pid,reference,number,doc_type,process_code,title,indice,
-                                      effect_date,writer,approver,status,classification,location,created_by,created_at,updated_at)
-                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                                      effect_date,writer,verifier,approver,status,classification,location,created_by,created_at,updated_at)
+                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                                     (pid, doc['reference'], doc['number'], *(doc[k] for k in FIELDS), u['id'], now, now)).lastrowid
                 except sqlite3.IntegrityError:
                     raise Error('Une référence importée est déjà utilisée dans l’entreprise.', 409)

@@ -15,7 +15,7 @@ Application de bureau interne de gestion de projets et de processus qualité pou
 - Registre documentaire qualité par espace : Liste Maître, révisions, historique, tableaux de bord et reprise du classeur Excel, sans dépôt des fichiers Word/PDF. Voir [le fonctionnement du registre](REGISTRE_QUALITE.md).
 - Calendrier borné et vues Jour/Semaine/Mois, défilement avec noms et dates fixes, navigation Retour conservant la vue.
 - Gestion des comptes, mots de passe provisoires et réinitialisation ; modification, archivage et suppression contrôlée des espaces et tâches.
-- Documents par tâche, indicateurs de pièces attendues, commentaires et historique des actions.
+- Documents du registre associés à plusieurs tâches, ouverture des originaux du partage commun, indicateurs de pièces attendues, commentaires et historique des actions.
 - Tableau de bord personnel, administration et rappels dédoublonnés, en simulation ou par mail Microsoft 365 après configuration.
 - Service central interne et utilitaire de sauvegarde SQLite avec documents.
 - Construction Windows automatisée, publication des versions et lanceur qui installe une version vérifiée avant ouverture.
@@ -53,7 +53,7 @@ Conserver chaque dossier complet avec ses composants. Le dépôt versionne les s
 
 ## Installation partagée
 
-Les clients de bureau communiquent avec un service central interne. SQLite et les documents restent sur le disque de cette machine ; les clients ne doivent pas ouvrir directement une base placée dans un partage réseau.
+Les clients de bureau communiquent avec un service central interne. SQLite et les éventuelles anciennes copies déposées restent sur le disque de cette machine. Les documents de travail liés restent sur le partage commun ; les clients ne doivent pas ouvrir directement une base placée dans un partage réseau.
 
 Voir [GUIDE_TECHNIQUE.md](GUIDE_TECHNIQUE.md) pour HTTPS, l'initialisation du premier compte, les clients, les sauvegardes et la restauration, et [UPDATE_AUTOMATIQUE.md](UPDATE_AUTOMATIQUE.md) pour la distribution automatique des versions. Le partage réel, la machine de publication, le déploiement sur TECH26 et la cible Toolhub restent à configurer avec l'informatique. Le lanceur ne met pas à jour le service central ni son schéma de données.
 

@@ -35,6 +35,9 @@ class ModelingUITests(unittest.TestCase):
         def svg(value):return 'data:image/svg+xml;base64,'+base64.b64encode(value.encode()).decode()
         valid='<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><text>Préparer</text></svg>'
         self.assertEqual(export_bytes(svg(valid),'svg').decode(),valid)
+        linked='<svg xmlns="http://www.w3.org/2000/svg"><a href="https://example.com"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><b>Vérification</b></div></foreignObject></a></svg>'
+        cleaned=export_bytes(svg(linked),'svg').decode()
+        self.assertNotIn('https://example.com',cleaned);self.assertIn('<div xmlns=',cleaned);self.assertIn('<b xmlns=',cleaned)
         for value in ('<svg><image href="https://example.com/a.png"/></svg>','<svg onload="evil()"/>',
                       '<svg><script>evil()</script></svg>','<svg><style>@import "https://example.com";</style></svg>'):
             with self.assertRaises(Error):export_bytes(svg(value),'svg')

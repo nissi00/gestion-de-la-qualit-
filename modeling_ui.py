@@ -62,6 +62,13 @@ def export_bytes(data,kind):
             if tag=='style' and re.search(r'@import|https?://|file:|techprocess-model:',node.text or '',re.I):
                 raise Error('Une police ou une ressource externe subsiste dans l’export SVG.')
         if modified:
+            # HTML à l'intérieur de foreignObject : conserver des balises HTML sans préfixe,
+            # sinon le parseur HTML de Chromium perd la mise en forme au moment du PDF.
+            xhtml='{http://www.w3.org/1999/xhtml}'
+            for node in root.iter():
+                if node.tag.startswith(xhtml):
+                    node.tag=node.tag[len(xhtml):]
+                    node.set('xmlns','http://www.w3.org/1999/xhtml')
             ET.register_namespace('', 'http://www.w3.org/2000/svg')
             ET.register_namespace('xlink','http://www.w3.org/1999/xlink')
             raw=ET.tostring(root,encoding='utf-8',xml_declaration=False)

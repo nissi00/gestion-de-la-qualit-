@@ -41,7 +41,7 @@ def run_check(output):
                 const p=g.getDefaultParent();
                 const a=g.insertVertex(p,null,'Préparation',40,60,160,70,'rounded=1;fillColor=#006a7b;fontColor=#ffffff;strokeColor=#004d79;');
                 const b=g.insertVertex(p,null,'Vérification',280,60,160,70,'rounded=1;fillColor=#004d79;fontColor=#ffffff;strokeColor=#004d79;');
-                const c=g.insertVertex(p,null,'Approbation',520,60,160,70,'rounded=1;fillColor=#c76d13;fontColor=#ffffff;strokeColor=#c76d13;');
+                const c=g.insertVertex(p,null,'Approbation',520,60,160,70,'rounded=1;shape=label;image=img/lib/sap/Document.svg;imageWidth=24;imageHeight=24;fillColor=#c76d13;fontColor=#ffffff;strokeColor=#c76d13;');
                 g.insertEdge(p,null,'Contrôler',a,b,'endArrow=block;');g.insertEdge(p,null,'Valider',b,c,'endArrow=block;');
               }finally{g.model.endUpdate();}g.fit(30,null,null,null,null,false);return g.getChildVertices(g.getDefaultParent()).length;})()"""
             assert javascript(dialog.view.page(),code)==3,'Insertion de formes impossible'

@@ -1,12 +1,12 @@
 # Accueil des espaces : projets, processus et archives
 
-Ce lot part de **v0.2.33**, version dont le déploiement sur Tech_11 a été confirmé. Il concerne l'accueil et l'accès aux archives. Le registre qualité configurable, l'import Excel générique, l'édition directe de cellules et les améliorations de reconnexion ne font pas partie de cette livraison.
+L’accueil en quatre colonnes a été livré en v0.2.35. Le lot suivant, basé sur cette version déployée, masque désormais les sous-processus sur l’accueil et ajoute le [registre adaptable](REGISTRE_ADAPTABLE.md). Les améliorations de reconnexion restent hors périmètre.
 
 ## Présentation de l'accueil
 
 - Deux sections : **Projets** et **Processus**.
 - Quatre cartes par ligne dans chaque section, quel que soit le nombre de cartes. Des lignes s'ajoutent et la page défile verticalement. Une dernière ligne incomplète conserve les quatre emplacements.
-- Les sous-processus figurent dans la section Processus et conservent le badge **Sous-processus**.
+- Les sous-processus sont masqués sur l’accueil, sans être archivés ou supprimés. Ils restent accessibles depuis **Équipe et sous-espaces** de leur parent, et dans l’administration. Les compteurs de l’accueil comptent les projets et processus affichables, sans leurs sous-processus.
 - Les cartes affichent le type, le titre, la famille pour les processus, le coordinateur et le bouton d'ouverture. Le titre complet et la description publique sont accessibles en infobulle. Les titres longs sont présentés sur deux lignes avec points de suspension.
 - Le libellé affiché **Processus qualité** devient **Processus**, y compris dans les formulaires et l'administration. Les trois types Projet, Processus et Sous-processus restent disponibles. Les anciennes valeurs techniques stockées restent inchangées, ce qui préserve les données et la compatibilité des anciens clients.
 
@@ -14,7 +14,7 @@ Ce lot part de **v0.2.33**, version dont le déploiement sur Tech_11 a été con
 
 La recherche porte toujours sur le nom, le coordinateur et la description publique.
 
-Le filtre **Type d'espace** propose Tous les types, Projet et Processus. Processus inclut les sous-processus. Le filtre **Famille de processus** propose Toutes les familles, Management, Réalisation et Support.
+Le filtre **Type d'espace** propose Tous les types, Projet et Processus. Les sous-processus restent masqués avec tous les filtres. Le filtre **Famille de processus** propose Toutes les familles, Management, Réalisation et Support.
 
 Choisir une famille bascule le type sur Processus. Choisir Projet désactive et remet à zéro la famille. Choisir Tous les types remet aussi la famille à zéro pour réafficher les deux catégories. Les filtres et la position de défilement sont conservés lors d'un retour depuis un espace.
 

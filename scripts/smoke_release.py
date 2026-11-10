@@ -119,6 +119,9 @@ def main():
         assert model['created_saved'] and model['reopened'] and model['network']['native_api_ok']
         assert model['network']['probe_connections_received']==0
         assert all(model['export_'+kind]>100 for kind in ('drawio','png','svg','pdf'))
+        register_result=root/'register-check.json'
+        register=run_checked([Path(installed['directory'])/'TechProcess.exe','--check-register',register_result],register_result)
+        assert all(register[key] for key in ('imported','edited','reopened','pagination'))
         assert (root / 'demo-data' / 'tech_process.sqlite3').is_file()
         # La nouvelle commande destructive n'est testée que sur les copies fictives du smoke test.
         cleanup = subprocess.run([str(server), '--cleanup-legacy-documents', '--data-dir', str(root / 'demo-data')],

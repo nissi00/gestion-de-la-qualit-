@@ -1,12 +1,14 @@
 # Registre documentaire qualité
 
+Le registre comprend maintenant des feuilles libres configurables, en complément du modèle documentaire décrit ici. L’import Excel de l’interface reprend la structure des feuilles sans interpréter les champs. Voir [Registre adaptable](REGISTRE_ADAPTABLE.md) pour ce fonctionnement et ses limites. Les fiches documentaires existantes, leurs références et les associations au planning sont conservées.
+
 Ouvrir un espace protégé, puis l'onglet **Registre qualité**. Les tableaux sont propres à cet espace ; les utilisateurs extérieurs à l'espace ne peuvent pas consulter son registre. Les références et numéros déjà utilisés restent réservés à l'échelle de l'entreprise.
 
 Ce registre reprend le fonctionnement de la Liste Maître Excel : les documents restent modifiés dans Word, puis la personne concernée déclare les informations de la fiche ou sa nouvelle révision dans Tech Process. Les fichiers restent sur le serveur commun. La fiche contient leur chemin réseau ; le bouton **Ouvrir** du planning ouvre l’original sur le poste du collaborateur, sans le copier dans Tech Process. Enregistrer dans Word modifie cet original, mais ne change pas automatiquement l’indice, le statut ou la date de la fiche.
 
 ## Écrans
 
-- **Liste Maître** : tableau des références, intitulés, types, processus, numéros, indices, dates d'effet, rédacteurs, vérificateurs, approbateurs, statuts, classifications, prochaines revues, alertes et emplacements GED. Recherche et filtres par processus/statut. Double-cliquer une fiche ou utiliser les boutons pour la modifier et enregistrer une révision.
+- **Liste Maître** : tableau des références, intitulés, types, processus, numéros, indices, dates d'effet, rédacteurs, vérificateurs, approbateurs, statuts, classifications, prochaines revues, alertes et emplacements GED. Recherche et filtres par processus/statut. Double-cliquer une cellule éditable pour la modifier ; utiliser les boutons pour la fiche complète ou une nouvelle révision. Les références, numéros, indices et valeurs calculées conservent leurs commandes dédiées.
 - **Fiche de révision** : choisir une fiche existante, puis renseigner l'indice, la date d'effet, le statut, la nature et le motif de modification, le rédacteur et l'approbateur. Le champ **Vérificateur**, facultatif, est un nom déclaré comme le rédacteur et l’approbateur. Il est conservé dans l’historique, sans circuit de validation automatique. Le serveur met à jour la fiche et ajoute la révision à l'historique en une seule opération.
 - **Historique des révisions** : consultation des révisions enregistrées et des changements de référence, avec l'acteur et la date de saisie. La date d'effet du document reste distincte de cette date de saisie. Les anciennes entrées importées sont identifiées comme imports Excel.
 - **Tableau de bord** : nombre de fiches, documents en vigueur, part en vigueur, documents en cours, à réviser, revues en retard ; répartitions par processus/statut et par type/processus, prochaines références disponibles.
@@ -30,9 +32,9 @@ Le retrait d'un document se fait par le statut **Obsolète**, sans effacer sa fi
 
 ## Reprendre le classeur existant
 
-Le coordinateur ou l'administrateur peut utiliser **Importer Excel** dans un registre vide. Choisir le classeur `.xlsm` ou `.xlsx`, vérifier le nombre de fiches et de révisions annoncé, puis confirmer. L'import conserve les références, numéros, indices, dates d'effet, noms, statuts, classifications, emplacements, paramètres et lignes historiques.
+Le coordinateur ou l’administrateur peut utiliser **Importer le registre Excel**, vérifier les feuilles, les colonnes et la ligne d’en-tête dans l’aperçu, puis confirmer. Les feuilles sont ajoutées sans écraser les fiches existantes. Des noms identiques reçoivent un suffixe. Les nouvelles feuilles libres ne sont pas automatiquement transformées en fiches documentaires métier.
 
-Le classeur est lu localement ; seuls les champs du registre sont envoyés au service. Aucune macro n'est exécutée et le fichier Excel n'est pas conservé. Les formules de référence et de revue ne sont pas copiées : leurs règles sont appliquées par le service. Les changements Word/PDF et leurs versions de contenu restent gérés en dehors de Tech Process.
+Le classeur est lu localement ; seules sa structure et ses valeurs sont envoyées au service. Aucune macro n’est exécutée et le fichier Excel n’est pas conservé. Dans les feuilles libres, les formules deviennent leurs valeurs en cache et ne sont pas recalculées. Les règles métier décrites ci-dessous concernent seulement les fiches documentaires intégrées et l’ancien import spécialisé, maintenu pour compatibilité avec les anciens clients.
 
 L'import est limité à 8 Mo compressés, 24 Mo décompressés et 5 000 fiches ou entrées historiques. Il ne remplace pas un registre déjà utilisé. Une référence déjà utilisée dans un autre espace annule l'import complet ; aucune reprise partielle n'est enregistrée.
 

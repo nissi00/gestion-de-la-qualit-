@@ -101,6 +101,8 @@ class Store:
             self.seed()
         from quality import QualityStore
         self.quality = QualityStore(self)
+        from register_structure import RegisterStore
+        self.register = RegisterStore(self)
         from modeling import ModelingStore
         self.modeling = ModelingStore(self)
 
@@ -383,7 +385,7 @@ class Store:
             if uid==u['id']:
                 raise Error('Vous ne pouvez pas supprimer votre propre compte.',409)
             references=[('processes','owner_id'),('members','uid'),('tasks','assignee'),('documents','author'),('comments','author'),('audit','uid'),
-                        ('quality_documents','created_by'),('quality_history','actor_id'),('quality_task_links','created_by'),('model_diagrams','created_by'),('model_diagrams','updated_by'),('model_versions','actor_id')]
+                        ('quality_documents','created_by'),('quality_history','actor_id'),('quality_task_links','created_by'),('register_changes','actor_id'),('model_diagrams','created_by'),('model_diagrams','updated_by'),('model_versions','actor_id')]
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_outbox'").fetchone():
                 references.append(('mail_outbox','uid'))
             if any(c.execute(f'SELECT 1 FROM {table} WHERE {column}=?',(uid,)).fetchone() for table,column in references):
@@ -540,7 +542,7 @@ class Store:
             if not manager:
                 raise Error('Réservé au coordinateur et à l’administration.',403)
             quality_activity=any(c.execute(f'SELECT 1 FROM {table} WHERE pid=?',(pid,)).fetchone()
-                                 for table in ('quality_settings','quality_documents','quality_history','quality_references'))
+                                 for table in ('quality_settings','quality_documents','quality_history','quality_references','register_layout','register_rows','register_changes'))
             if quality_activity or c.execute('SELECT 1 FROM model_diagrams WHERE pid=?',(pid,)).fetchone() or c.execute('SELECT 1 FROM processes WHERE parent_id=?',(pid,)).fetchone() or c.execute(
                     'SELECT 1 FROM tasks WHERE pid=?',(pid,)).fetchone() or c.execute(
                     "SELECT 1 FROM audit WHERE pid=? AND action<>'Création de l’espace'",(pid,)).fetchone():

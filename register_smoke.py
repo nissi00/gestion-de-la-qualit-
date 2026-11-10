@@ -1,0 +1,58 @@
+"""Contrôle du registre dans l’exécutable, sur données temporaires fictives."""
+import json
+import os
+import tempfile
+import threading
+import time
+from pathlib import Path
+from zipfile import ZipFile
+
+
+def run_check(destination):
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout
+    from core import Store
+    from transport import Server, Client
+    from quality_ui import QualityPanel
+    from register_excel import read_workbook
+    from register_structure import identifier
+    from register_ui import META
+    from version import APP_VERSION
+    result = dict(ok=False, version=APP_VERSION)
+    app = QApplication.instance() or QApplication([])
+    try:
+        with tempfile.TemporaryDirectory(prefix='tp-register-check-') as directory:
+            root = Path(directory); store = Store(root/'data', demo=True)
+            store.sessions['smoke'] = (1, time.monotonic()+300)
+            server = Server(('127.0.0.1', 0), store); thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+            host = None
+            try:
+                api = Client(f'http://127.0.0.1:{server.server_port}'); api.token = 'smoke'
+                path = root/'fictif.xlsx'
+                ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+                rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+                with ZipFile(path, 'w') as z:
+                    z.writestr('xl/workbook.xml', f'<workbook xmlns="{ns}" xmlns:r="{rel}"><sheets><sheet name="Suivi fictif" sheetId="1" r:id="s1"/></sheets></workbook>')
+                    z.writestr('xl/_rels/workbook.xml.rels', f'<Relationships><Relationship Id="s1" Type="{rel}/worksheet" Target="worksheets/s1.xml"/></Relationships>')
+                    z.writestr('xl/worksheets/s1.xml', f'<worksheet xmlns="{ns}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Libellé</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Avant</t></is></c></row></sheetData></worksheet>')
+                payload = read_workbook(path); api.request('/processes/1/quality/workbook', dict(version=0, sheets=payload['sheets'], rows=payload['rows']))
+                host = QWidget(); host.resize(1100, 720); panel = QualityPanel(api, 1, host); QVBoxLayout(host).addWidget(panel); host.show(); app.processEvents()
+                sheet = payload['sheets'][0]; page = panel.structure.free_pages[sheet['id']]
+                panel.tabs.setCurrentWidget(page); meta = page.table.item(0, 0).data(META)
+                panel.structure.save_cell(meta, 'Après'); app.processEvents()
+                panel.reload(); app.processEvents()
+                assert panel.structure.free_pages[sheet['id']].table.item(0, 0).text() == 'Après'
+                result.update(imported=True, edited=True, reopened=True)
+                layout = panel.structure.state['layout']; layout['sheets'].append(dict(id=identifier(), kind='table', name='Neuvième feuille', columns=[dict(id=identifier('c'), label='Texte', type='text', native=False, options=[])]))
+                api.request('/processes/1/quality/structure', layout); panel.reload(); app.processEvents()
+                panel.tabs.setCurrentIndex(0); app.processEvents(); assert panel.structure.right.isEnabled()
+                panel.structure.right.click(); app.processEvents(); assert panel.tabs.currentIndex() == 8
+                result.update(pagination=True, ok=True)
+            finally:
+                if host is not None: host.close(); host.deleteLater(); app.processEvents()
+                server.shutdown(); server.server_close(); thread.join(timeout=5)
+    except Exception as error:
+        result['error'] = str(error)
+    destination = Path(destination); destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+    return result

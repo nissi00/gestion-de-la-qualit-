@@ -225,7 +225,8 @@ class MainWindow(QMainWindow):
         layout=self.page();controls=[button('Actualiser',self.action(self.home))]
         if self.api.user and self.api.user['admin']:controls.append(button('+ Créer un espace',self.action(self.new_process),True))
         self.heading(layout,'Vue d’ensemble','Vos espaces de travail','Découvrez les projets et processus de l’entreprise. Les détails sont protégés par vos droits d’accès.',controls)
-        self.metrics(layout,[(len(self.cards),'espaces','Le catalogue de l’entreprise'),(sum(c['kind']=='Projet' for c in self.cards),'projets','Des objectifs et des échéances'),(sum(c['kind']!='Projet' for c in self.cards),'processus','Qualité et amélioration continue')])
+        home_cards=[c for c in self.cards if c['kind']!='Sous-processus']
+        self.metrics(layout,[(len(home_cards),'espaces','Le catalogue de l’entreprise'),(sum(c['kind']=='Projet' for c in home_cards),'projets','Des objectifs et des échéances'),(sum(c['kind']!='Projet' for c in home_cards),'processus','Qualité et amélioration continue')])
         filters=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText('Rechercher un espace ou un coordinateur…')
         self.type_filter=QComboBox();self.type_filter.addItems(['Tous les types','Projet','Processus'])
         self.type_filter.setAccessibleName('Type d’espace');self.type_filter.setMinimumWidth(155)
@@ -238,7 +239,7 @@ class MainWindow(QMainWindow):
         self.type_filter.setCurrentText(kind)
         if kind=='Processus':self.family_filter.setCurrentIndex(max(0,self.family_filter.findData(state.get('family',''))))
         self.family_filter.setEnabled(kind!='Projet' and 'home_families' in self.server_features)
-        self.family_filter.setToolTip('Filtrer les processus et les sous-processus par famille.' if 'home_families' in self.server_features else 'Mettez à jour le serveur pour activer le filtre des familles de processus.')
+        self.family_filter.setToolTip('Filtrer les processus par famille. Les sous-processus s’ouvrent depuis leur parent.' if 'home_families' in self.server_features else 'Mettez à jour le serveur pour activer le filtre des familles de processus.')
         filters.addWidget(self.search,1);filters.addWidget(self.type_filter);filters.addWidget(self.family_filter);layout.addLayout(filters)
         scroll=QScrollArea();scroll.setWidgetResizable(True);container=QWidget()
         self.home_sections_layout=QVBoxLayout(container);self.home_sections_layout.setContentsMargins(0,0,8,0)
@@ -269,7 +270,7 @@ class MainWindow(QMainWindow):
             if item.widget():item.widget().hide();item.widget().deleteLater()
         self.card_buttons={};self.card_widgets={};self.home_sections={};self.home_grids={}
         query=self.search.text().strip().casefold();kind=self.type_filter.currentText();family=self.family_filter.currentData() or ''
-        cards=[c for c in self.cards if not c.get('archived') and
+        cards=[c for c in self.cards if c['kind']!='Sous-processus' and not c.get('archived') and
             (kind=='Tous les types' or (c['kind']=='Projet')==(kind=='Projet')) and
             (not family or c.get('process_family')==family) and
             query in (c['title']+' '+c['owner_name']+' '+c['description']).casefold()]

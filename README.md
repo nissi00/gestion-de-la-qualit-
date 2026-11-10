@@ -12,7 +12,7 @@ Application de bureau interne de gestion de projets et de processus qualité pou
 - Planning Gantt natif avec tâches, responsables, dates, statuts, avancement et dépendances fin-début.
 - Export PDF vectoriel du Gantt, A4 paysage, selon les filtres appliqués, avec pagination et logo configurable dans l’administration.
 - Formulaire d’espace dynamique : projets internes ou clients (numéro d’affaire et date de début obligatoires), familles Management/Réalisation/Support pour processus et sous-processus.
-- Registre documentaire qualité par espace : Liste Maître, révisions, historique, tableaux de bord et reprise du classeur Excel, sans dépôt des fichiers Word/PDF. Voir [le fonctionnement du registre](REGISTRE_QUALITE.md).
+- Registre documentaire qualité par espace : Liste Maître, révisions et historique, complétés par des [feuilles adaptables](REGISTRE_ADAPTABLE.md), l’import structurel Excel, les listes de choix et l’édition directe des cellules, sans dépôt des fichiers Word/PDF.
 - Calendrier borné et vues Jour/Semaine/Mois, défilement avec noms et dates fixes, navigation Retour conservant la vue.
 - Gestion des comptes, mots de passe provisoires et réinitialisation ; modification, archivage et suppression contrôlée des espaces et tâches.
 - Documents du registre associés à plusieurs tâches, ouverture des originaux du partage commun, indicateurs de pièces attendues, commentaires et historique des actions.

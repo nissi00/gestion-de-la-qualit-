@@ -1,0 +1,144 @@
+"""Parcours Qt réels sur le service HTTP : import, édition, formulaires et onglets."""
+import copy
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core import Store
+from transport import Server, Client
+from test_register_structure import free_sheet, workbook, cells
+
+try:
+    from PySide6.QtCore import Qt, QTimer, QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QDialog, QDialogButtonBox, QLineEdit
+    from PySide6.QtTest import QTest
+    from quality_ui import QualityPanel, DocumentForm
+    from register_ui import StructureDialog, ImportDialog, META
+    from register_structure import identifier
+    from widgets import STYLE
+    QT = True
+except ModuleNotFoundError as error:
+    if not (error.name or '').startswith(('PySide6', 'shiboken6')): raise
+    QT = False
+
+
+@unittest.skipUnless(QT, 'Qt nécessaire aux parcours réels du registre adaptable')
+class RegisterUITests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        cls.base = tempfile.TemporaryDirectory(); Store(cls.base.name, demo=True)
+
+    @classmethod
+    def tearDownClass(cls): cls.base.cleanup()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); shutil.copytree(self.base.name, self.tmp.name, dirs_exist_ok=True)
+        self.store = Store(self.tmp.name); self.store.sessions['test'] = (1, time.monotonic()+3600)
+        self.server = Server(('127.0.0.1', 0), self.store); threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.api = Client(f'http://127.0.0.1:{self.server.server_port}'); self.api.token = 'test'
+        self.host = QWidget(); self.host.setStyleSheet(STYLE); self.host.resize(1180, 760)
+        self.panel = QualityPanel(self.api, 1, self.host); QVBoxLayout(self.host).addWidget(self.panel)
+        self.host.show(); self.events()
+
+    def tearDown(self):
+        for widget in self.app.topLevelWidgets():
+            if isinstance(widget, QDialog): widget.reject(); widget.deleteLater()
+        self.host.close(); self.host.deleteLater(); self.events()
+        self.server.shutdown(); self.server.server_close(); self.tmp.cleanup()
+
+    def events(self):
+        self.app.processEvents(); QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete); self.app.processEvents()
+
+    def add(self, count=1):
+        layout = self.store.register.snapshot('test', 1)['layout']; sheets = [free_sheet('Libre '+str(i)) for i in range(count)]
+        layout['sheets'] += sheets; self.store.register.save_layout('test', 1, layout); self.panel.reload(); self.events(); return sheets
+
+    def capture(self, name):
+        directory = os.environ.get('TP_REGISTER_CAPTURE_DIR')
+        if directory:
+            Path(directory).mkdir(parents=True, exist_ok=True); self.host.grab().save(str(Path(directory)/(name+'.png')))
+
+    def test_import_preview_real_save_reopen_and_cell_delegate_edits_server(self):
+        path = Path(self.tmp.name)/'exemple.xlsx'
+        workbook(path, [('Suivi libre', cells([['Libellé', 'Montant'], ['Avant', 12]]))])
+        dialog = ImportDialog(path, self.panel.structure); self.assertEqual(dialog.tabs.count(), 1)
+        dialog.save(); self.assertEqual(dialog.result(), QDialog.Accepted); self.panel.reload(); self.events()
+        structure = self.panel.structure; sheet = structure.state['layout']['sheets'][-1]; page = structure.free_pages[sheet['id']]
+        self.panel.tabs.setCurrentWidget(page); self.events(); self.capture('registre-importe')
+        index = page.table.model().index(0, 0); delegate = page.table.itemDelegate()
+        field = delegate.createEditor(page.table, None, index); field.setText('Après modification')
+        delegate.setModelData(field, page.table.model(), index); self.events()
+        values = self.store.register.snapshot('test', 1)['rows'][0]['values']
+        self.assertEqual(values[sheet['columns'][0]['id']], 'Après modification')
+        self.assertEqual(self.panel.tabs.currentWidget().property('sheet_id'), sheet['id'])
+        self.panel.reload(); self.events()
+        self.assertEqual(self.panel.structure.free_pages[sheet['id']].table.item(0, 0).text(), 'Après modification')
+
+    def test_advanced_native_labels_form_extras_and_cell_edit_preserve_document(self):
+        doc = self.store.quality.save_document('test', 1, dict(doc_type='PR', process_code='SMQ', title='Avant'))
+        layout = self.panel.structure.state['layout']; dialog = StructureDialog(self.panel.structure)
+        dialog.existing.name.setText('Documents de notre site')
+        dialog.existing.columns.item(1, 0).setText('Désignation locale')
+        dialog.existing.new_column(); row = dialog.existing.columns.rowCount()-1
+        dialog.existing.columns.item(row, 0).setText('Agence'); dialog.save()
+        self.assertEqual(dialog.result(), QDialog.Accepted); self.panel.reload(); self.events()
+        self.assertEqual(self.panel.tabs.tabText(0), 'Documents de notre site')
+        self.assertEqual(self.panel.documents_table.horizontalHeaderItem(1).text(), 'Désignation locale')
+        self.panel.select_document(doc['id']); form = DocumentForm(self.panel, self.panel.selected_document())
+        self.assertEqual(form.form.labelForField(form.title).text(), 'Désignation locale *')
+        self.assertEqual(len(form.register_fields), 1)
+        form.register_fields[0][1].setText('Paris'); form.title.setText('Après'); form.save(); self.panel.reload(); self.events()
+        table = self.panel.documents_table
+        self.assertEqual(table.item(0, table.columnCount()-1).text(), 'Paris')
+        self.assertFalse(bool(table.item(0, 0).flags() & Qt.ItemIsEditable))
+        self.assertTrue(bool(table.item(0, 1).flags() & Qt.ItemIsEditable))
+        meta = table.item(0, 1).data(META); self.panel.structure.save_cell(meta, 'Cellule modifiée'); self.events()
+        self.assertEqual(self.store.quality.snapshot('test', 1)['documents'][0]['title'], 'Cellule modifiée')
+        self.capture('registre-personnalise')
+
+    def test_small_arrows_activate_only_after_eight_tabs_and_plus_adds_sheet(self):
+        s = self.panel.structure
+        self.assertEqual(self.panel.tabs.count(), 7); self.assertFalse(s.left.isEnabled()); self.assertFalse(s.right.isEnabled())
+        self.add(); self.assertEqual(self.panel.tabs.count(), 8); self.assertFalse(s.right.isEnabled())
+        layout = s.state['layout']; layout['sheets'].append(free_sheet('Neuvième feuille'))
+        self.store.register.save_layout('test', 1, layout); self.panel.reload(); self.events()
+        self.assertTrue(s.right.isEnabled()); s.right.click(); self.events()
+        self.assertTrue(s.left.isEnabled()); self.assertEqual(self.panel.tabs.currentIndex(), 8)
+        self.assertEqual(sum(self.panel.tabs.isTabVisible(i) for i in range(9)), 1)
+        s.left.click(); self.events(); self.assertEqual(sum(self.panel.tabs.isTabVisible(i) for i in range(9)), 8)
+        dialog = StructureDialog(s, new=True); self.assertEqual(dialog.tabs.currentIndex(), 1)
+        dialog.new.name.setText('Feuille créée sans Excel'); dialog.save(); self.assertEqual(dialog.result(), QDialog.Accepted)
+        self.panel.reload(); self.assertEqual(self.panel.tabs.count(), 10)
+
+    def test_editing_choices_source_changes_and_archived_sheet_is_readonly(self):
+        sheet = self.add()[0]; cid = sheet['columns'][0]['id']
+        layout = self.panel.structure.state['layout']; column = layout['sheets'][-1]['columns'][0]
+        column.update(type='choice', options=['A', 'B']); self.store.register.save_layout('test', 1, layout)
+        row = self.store.register.save_row('test', 1, sheet['id'], dict(layout_version=2, values={cid: 'A'}))
+        self.panel.reload(); self.events(); page = self.panel.structure.free_pages[sheet['id']]
+        self.panel.tabs.setCurrentWidget(page); self.events(); index = page.table.model().index(0, 0)
+        field = page.table.itemDelegate().createEditor(page.table, None, index)
+        self.assertEqual([field.itemText(i) for i in range(field.count())], ['', 'A', 'B']); field.deleteLater()
+        self.store.archive_process('test', 1, {'archived': True}); self.panel.reload(); self.events()
+        page = self.panel.structure.free_pages[sheet['id']]
+        self.assertFalse(page.add.isEnabled()); self.assertFalse(page.table.item(0, 0).flags() & Qt.ItemIsEditable)
+        self.assertFalse(self.panel.structure.gear.isVisible())
+
+    def test_no_privacy_leak_when_authentication_is_revoked(self):
+        sheet = self.add()[0]; self.store.register.save_row('test', 1, sheet['id'], dict(layout_version=1, values={sheet['columns'][0]['id']: 'Privé'}))
+        self.panel.reload(); self.events(); self.assertTrue(self.panel.structure.free_pages)
+        self.store.sessions.clear(); self.panel.reload(); self.events()
+        self.assertIsNone(self.panel.structure.state); self.assertFalse(self.panel.structure.free_pages)
+        self.assertEqual(self.panel.documents_table.rowCount(), 0); self.assertFalse(self.panel.tabs.isEnabled())
+
+
+if __name__ == '__main__': unittest.main()

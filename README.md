@@ -88,3 +88,7 @@ La connexion des utilisateurs à l'application reste interne à Tech Process ; l
 ## Modélisation / Conception
 
 Éditeur draw.io intégré et entièrement local, diagrammes multiples par espace, droits existants, enregistrements versionnés et exports `.drawio`, PNG, SVG et PDF. Voir [MODELISATION.md](MODELISATION.md) pour l’utilisation, l’installation serveur, les contrôles réseau et les limites, et [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) pour les licences. En développement, lancer `python scripts/prepare_drawio.py` après installation des dépendances. Le téléchargement de l’éditeur est réservé à la construction.
+
+## Accueil des espaces
+
+L'accueil présente Projets et Processus dans deux sections de quatre cartes par ligne. Il propose une recherche et des filtres par type et famille ; les sous-processus restent identifiés. Les archives sont accessibles dans Administration → Espaces. Voir [ACCUEIL_ESPACES.md](ACCUEIL_ESPACES.md) pour les règles de filtre et la compatibilité du serveur.

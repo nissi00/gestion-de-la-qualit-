@@ -4,6 +4,12 @@ from datetime import date
 PROJECT_TYPES = ('Interne', 'Client')
 PROCESS_FAMILIES = ('Management', 'Réalisation', 'Support')
 SPACE_FIELDS = {'project_type', 'case_number', 'project_start', 'process_family'}
+SPACE_KINDS = ('Projet', 'Processus qualité', 'Sous-processus')
+
+
+def space_kind_label(kind):
+    """Libellé public ; les anciennes valeurs stockées restent compatibles."""
+    return 'Processus' if kind == 'Processus qualité' else kind
 
 
 def validate_space_fields(data, kind):
@@ -32,7 +38,7 @@ def validate_space_fields(data, kind):
 
 
 def space_caption(process):
-    """Résumé protégé, affiché dans la fiche et le PDF, jamais dans les cartes publiques."""
+    """Résumé de la fiche et du PDF. Les attributs clients restent protégés."""
     if process['kind'] == 'Projet':
         if process.get('project_type') == 'Client':
             start = process.get('project_start', '')

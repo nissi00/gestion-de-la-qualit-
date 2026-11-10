@@ -5,12 +5,13 @@ from pathlib import Path
 from PySide6.QtCore import Qt,QUrl,QTimer
 from PySide6.QtGui import QColor,QDesktopServices
 from PySide6.QtWidgets import (QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QGridLayout,QScrollArea,QSplitter,QTabWidget,
-    QListWidget,QListWidgetItem,QLineEdit,QTextEdit,QComboBox,QCheckBox,QDialog,QMessageBox,QFileDialog,QSizePolicy,QDialogButtonBox,QTableWidget)
+    QListWidget,QListWidgetItem,QLineEdit,QTextEdit,QComboBox,QCheckBox,QDialog,QMessageBox,QFileDialog,QSizePolicy,QDialogButtonBox,QTableWidget,QTableWidgetItem)
 from core import Error
 from version import APP_VERSION
 from widgets import STYLE,label,button,panel,table,Login,TaskForm,Form,PasswordField,PasswordChange
 from calendar_view import CalendarPlanner,month_bounds
-from space_fields import space_caption
+from space_fields import space_caption,space_kind_label,PROCESS_FAMILIES
+from space_cards import SpaceCard
 import modeling_web # Enregistre le schéma privé avant QApplication.
 
 
@@ -23,9 +24,10 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families'} if demo else set()
         self.quality_panel=None
         self.modeling_panel=None
+        self.admin_space_filter=None
         self.temp=tempfile.TemporaryDirectory(prefix='tech-process-')
         self.setWindowTitle('Tech Process — Tech Systèmes');self.setMinimumSize(1120,700);self.resize(1536,960);self.setStyleSheet(STYLE)
         body=QWidget();base=QHBoxLayout(body);base.setContentsMargins(0,0,0,0);base.setSpacing(0);self.setCentralWidget(body)
@@ -129,10 +131,12 @@ class MainWindow(QMainWindow):
         if self._view is None:return
         state={}
         if self._view[0]=='home':
-            state=dict(search=self.search.text(),kind=self.type_filter.currentText(),archives=self.home_archives.isChecked(),scroll=self.home_scroll.verticalScrollBar().value())
+            state=dict(search=self.search.text(),kind=self.type_filter.currentText(),family=self.family_filter.currentData(),scroll=self.home_scroll.verticalScrollBar().value())
         elif self._view[0]=='process':
             state=dict(calendar=self.gantt.get_state(),tid=self.tid,all_docs=self.all_docs.isChecked(),archives=self.include_archives.isChecked(),splitter=self.process_splitter.sizes(),planning_scroll=self.planning_scroll.verticalScrollBar().value())
             if self.quality_panel is not None:state['quality']=self.quality_panel.get_state()
+        elif self._view[0]=='admin' and self.admin_space_filter is not None:
+            state={'space_filter':self.admin_space_filter.currentData()}
         elif self._view[0]=='modeling' and self.modeling_panel is not None:
             state={'pid':self.modeling_panel.pid}
         if self._tabs is not None:
@@ -181,6 +185,7 @@ class MainWindow(QMainWindow):
         self._tabs=None
         self.quality_panel=None
         self.modeling_panel=None
+        self.admin_space_filter=None
         while self.content.count():
             item=self.content.takeAt(0)
             if item.widget():item.widget().hide();item.widget().deleteLater()
@@ -216,45 +221,76 @@ class MainWindow(QMainWindow):
 
     def home(self):
         self.refresh_mail_status()
-        archive=self.home_archives.isChecked() if self._view==('home',) else self._states.get(('home',),{}).get('archives',False)
-        archive=bool(archive and self.api.token and 'archives' in self.server_features)
-        self.cards=self.api.request('/cards?archived=1' if archive else '/cards');state=self.enter_view(('home',));layout=self.page();controls=[button('Actualiser',self.action(self.home))]
+        cards=self.api.request('/cards');state=self.enter_view(('home',));self.cards=cards
+        layout=self.page();controls=[button('Actualiser',self.action(self.home))]
         if self.api.user and self.api.user['admin']:controls.append(button('+ Créer un espace',self.action(self.new_process),True))
         self.heading(layout,'Vue d’ensemble','Vos espaces de travail','Découvrez les projets et processus de l’entreprise. Les détails sont protégés par vos droits d’accès.',controls)
         self.metrics(layout,[(len(self.cards),'espaces','Le catalogue de l’entreprise'),(sum(c['kind']=='Projet' for c in self.cards),'projets','Des objectifs et des échéances'),(sum(c['kind']!='Projet' for c in self.cards),'processus','Qualité et amélioration continue')])
         filters=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText('Rechercher un espace ou un coordinateur…')
-        self.type_filter=QComboBox();self.type_filter.addItems(['Tous les types','Projet','Processus qualité','Sous-processus']);self.type_filter.setMinimumWidth(185)
-        self.search.setText(state.get('search',''));self.type_filter.setCurrentText(state.get('kind','Tous les types'))
-        self.home_archives=QCheckBox('Inclure les archives');self.home_archives.setChecked(archive);self.home_archives.setEnabled(bool(self.api.token and 'archives' in self.server_features))
-        filters.addWidget(self.search,1);filters.addWidget(self.type_filter);filters.addWidget(self.home_archives);layout.addLayout(filters)
-        scroll=QScrollArea();scroll.setWidgetResizable(True);container=QWidget();self.grid=QGridLayout(container);self.grid.setContentsMargins(0,0,8,0);self.grid.setSpacing(18);self.grid.setAlignment(Qt.AlignTop)
-        scroll.setWidget(container);layout.addWidget(scroll,1)
-        self.home_scroll=scroll
-        self.search.textChanged.connect(self.render_cards);self.type_filter.currentTextChanged.connect(self.render_cards);self.render_cards()
-        self.home_archives.toggled.connect(self.action(self.home))
+        self.type_filter=QComboBox();self.type_filter.addItems(['Tous les types','Projet','Processus'])
+        self.type_filter.setAccessibleName('Type d’espace');self.type_filter.setMinimumWidth(155)
+        self.family_filter=QComboBox();self.family_filter.addItem('Toutes les familles','')
+        self.family_filter.setAccessibleName('Famille de processus');self.family_filter.setMinimumWidth(185)
+        for family in PROCESS_FAMILIES:self.family_filter.addItem(family,family)
+        self.search.setText(state.get('search',''))
+        kind=state.get('kind','Tous les types')
+        if kind in ('Processus qualité','Sous-processus'):kind='Processus'
+        self.type_filter.setCurrentText(kind)
+        if kind=='Processus':self.family_filter.setCurrentIndex(max(0,self.family_filter.findData(state.get('family',''))))
+        self.family_filter.setEnabled(kind!='Projet' and 'home_families' in self.server_features)
+        self.family_filter.setToolTip('Filtrer les processus et les sous-processus par famille.' if 'home_families' in self.server_features else 'Mettez à jour le serveur pour activer le filtre des familles de processus.')
+        filters.addWidget(self.search,1);filters.addWidget(self.type_filter);filters.addWidget(self.family_filter);layout.addLayout(filters)
+        scroll=QScrollArea();scroll.setWidgetResizable(True);container=QWidget()
+        self.home_sections_layout=QVBoxLayout(container);self.home_sections_layout.setContentsMargins(0,0,8,0)
+        self.home_sections_layout.setSpacing(18);self.home_sections_layout.setAlignment(Qt.AlignTop)
+        scroll.setWidget(container);layout.addWidget(scroll,1);self.home_scroll=scroll
+        self.search.textChanged.connect(self.render_cards)
+        self.type_filter.currentTextChanged.connect(self.home_type_changed)
+        self.family_filter.currentIndexChanged.connect(self.home_family_changed);self.render_cards()
         generation=self._generation
         QTimer.singleShot(0,lambda:scroll.verticalScrollBar().setValue(state.get('scroll',0)) if generation==self._generation else None)
         layout.addWidget(label('ACCÈS PROTÉGÉ · Une carte visible ne donne pas accès au planning ni aux documents.','subtitle'))
 
-    def render_cards(self):
-        while self.grid.count():
-            item=self.grid.takeAt(0)
+    def home_type_changed(self,*_):
+        kind=self.type_filter.currentText()
+        if kind!='Processus':
+            self.family_filter.blockSignals(True);self.family_filter.setCurrentIndex(0);self.family_filter.blockSignals(False)
+        self.family_filter.setEnabled(kind!='Projet' and 'home_families' in self.server_features)
+        self.render_cards()
+
+    def home_family_changed(self,*_):
+        if self.family_filter.currentData() and self.type_filter.currentText()=='Tous les types':
+            self.type_filter.blockSignals(True);self.type_filter.setCurrentText('Processus');self.type_filter.blockSignals(False)
+        self.render_cards()
+
+    def render_cards(self,*_):
+        while self.home_sections_layout.count():
+            item=self.home_sections_layout.takeAt(0)
             if item.widget():item.widget().hide();item.widget().deleteLater()
-        self.card_buttons={};self.card_widgets={};query=self.search.text().strip().casefold();kind=self.type_filter.currentText()
-        cards=[c for c in self.cards if (kind=='Tous les types' or c['kind']==kind) and query in (c['title']+' '+c['owner_name']+' '+c['description']).casefold()]
-        for index,c in enumerate(cards):
-            box=panel('card');box.setMinimumHeight(240);box.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed);box.setCursor(Qt.PointingHandCursor)
-            box.activated.connect(self.action(self.open_process,c['id']));self.card_widgets[c['id']]=box
-            v=QVBoxLayout(box);v.setContentsMargins(21,18,21,18);v.setSpacing(12)
-            h=QHBoxLayout();chip=label(c['kind'].upper(),'chip')
-            if c['kind']=='Projet':chip.setStyleSheet('background:#fff1df;color:#a85d11;padding:4px 8px;border-radius:5px;font-size:10px;font-weight:700;')
-            h.addWidget(chip);h.addStretch();h.addWidget(label('ACCÈS PROTÉGÉ','subtitle'));v.addLayout(h)
-            if c.get('archived'):v.addWidget(label('ARCHIVÉ · Lecture seule','eyebrow'))
-            v.addWidget(label(c['title'],'cardTitle',True));desc=label(c['description'],'subtitle',True);desc.setMaximumHeight(53);v.addWidget(desc);v.addStretch()
-            v.addWidget(label('Coordinateur · '+c['owner_name'],'subtitle'));b=button('Ouvrir l’espace     →',self.action(self.open_process,c['id']));b.setObjectName('cardOpen');v.addWidget(b);self.card_buttons[c['id']]=b
-            self.grid.addWidget(box,index//2,index%2)
-        if not cards:self.grid.addWidget(label('Aucun espace ne correspond à votre recherche.','subtitle'),0,0)
-        self.grid.setColumnStretch(0,1);self.grid.setColumnStretch(1,1)
+        self.card_buttons={};self.card_widgets={};self.home_sections={};self.home_grids={}
+        query=self.search.text().strip().casefold();kind=self.type_filter.currentText();family=self.family_filter.currentData() or ''
+        cards=[c for c in self.cards if not c.get('archived') and
+            (kind=='Tous les types' or (c['kind']=='Projet')==(kind=='Projet')) and
+            (not family or c.get('process_family')==family) and
+            query in (c['title']+' '+c['owner_name']+' '+c['description']).casefold()]
+        if not cards:
+            self.home_sections_layout.addWidget(label('Aucun espace ne correspond à votre recherche.','subtitle'));return
+        for group,title in [('Projet','Projets'),('Processus','Processus')]:
+            if kind!='Tous les types' and kind!=group:continue
+            members=[c for c in cards if (c['kind']=='Projet')==(group=='Projet')]
+            if not members and (query or family):continue
+            section=panel();self.home_sections[group]=section
+            content=QVBoxLayout(section);content.setContentsMargins(14,14,14,14);content.setSpacing(12)
+            heading=QHBoxLayout();heading.addWidget(label(title,'homeSectionTitle'));heading.addStretch()
+            heading.addWidget(label(str(len(members))+' espace'+('s' if len(members)!=1 else ''),'subtitle'));content.addLayout(heading)
+            grid=QGridLayout();grid.setContentsMargins(0,0,0,0);grid.setSpacing(12);self.home_grids[group]=grid
+            for column in range(4):grid.setColumnStretch(column,1)
+            for index,card in enumerate(members):
+                box=SpaceCard(card,self.action(self.open_process,card['id']),section)
+                self.card_widgets[card['id']]=box;self.card_buttons[card['id']]=box.open_button
+                grid.addWidget(box,index//4,index%4)
+            if not members:grid.addWidget(label('Aucun espace dans cette section.','subtitle'),0,0,1,4)
+            content.addLayout(grid);self.home_sections_layout.addWidget(section)
 
     def open_process(self,pid,focus_tid=None):
         if not self.authenticated():return
@@ -267,7 +303,7 @@ class MainWindow(QMainWindow):
         if self.tid not in {t['id'] for t in tasks}:self.tid=tasks[0]['id'] if tasks else None
         layout=self.page();controls=[button('← Accueil',self.action(self.home)),button('Actualiser',self.action(self.open_process,pid))]
         if detail['manager']:controls.append(button('+ Nouvelle tâche',self.action(self.edit_task,None),True))
-        self.heading(layout,p['kind'],p['title'],p['description'],controls)
+        self.heading(layout,space_kind_label(p['kind']),p['title'],p['description'],controls)
         self.process_metrics=self.metrics(layout,[(f"{sum(t['status']=='Terminée' for t in tasks)}/{len(tasks)}",'tâches terminées','Suivi de la réalisation'),
                              (sum(late(t) for t in tasks),'en retard','Échéance dépassée, hors annulation'),
                              (sum(t['required_doc'] and not t.get('available_doc_count',t['doc_count']) and t['status']!='Annulée' for t in tasks),'documents attendus','Tâches sans justificatif requis')])
@@ -599,7 +635,8 @@ class MainWindow(QMainWindow):
         self.heading(layout,'Administration','Comptes et suivi de l’application','L’administrateur peut accéder à tous les espaces. Les actions sont journalisées.',[button('Actualiser',self.action(self.administration)),create_account])
         if 'account_management' not in self.server_features:
             layout.addWidget(label('Le serveur central doit être mis à jour pour activer la nouvelle gestion des comptes et des archives.','note',True))
-        self.metrics(layout,[(len(data['users']),'comptes','Utilisateurs de cette installation'),(len(self.cards),'espaces','Projets et processus'),(len(deliveries),'livraisons affichées','200 dernières au maximum')])
+        self.admin_spaces=self.api.request('/cards?archived=1' if 'archives' in self.server_features else '/cards')
+        self.metrics(layout,[(len(data['users']),'comptes','Utilisateurs de cette installation'),(len(self.admin_spaces),'espaces','Projets et processus'),(len(deliveries),'livraisons affichées','200 dernières au maximum')])
         tabs=QTabWidget();accounts=QWidget();al=QVBoxLayout(accounts);al.setContentsMargins(16,16,16,16);ar=QHBoxLayout()
         ar.addWidget(label('Sélectionnez un compte. Les mots de passe provisoires doivent être changés à la connexion.','subtitle',True),1);al.addLayout(ar)
         self.account_users={u['id']:u for u in data['users']}
@@ -615,14 +652,20 @@ class MainWindow(QMainWindow):
             account_actions.addWidget(button('Modifier une adresse mail',self.action(self.edit_user_email,data['users'])))
         al.addLayout(account_actions);tabs.addTab(accounts,'Comptes')
         spaces=QWidget();sl=QVBoxLayout(spaces);sl.setContentsMargins(16,16,16,16)
-        all_spaces=self.api.request('/cards?archived=1' if 'archives' in self.server_features else '/cards')
-        sl.addWidget(label('Espaces actifs et archivés. Ouvrez un espace pour modifier ses informations ou gérer son archivage.','subtitle',True))
-        space_table=table(['Nom','Type','Coordinateur','État'],[(p['title'],p['kind'],p['owner_name'],'Archivé' if p.get('archived') else 'Actif') for p in all_spaces])
-        for i,p in enumerate(all_spaces):space_table.item(i,0).setData(Qt.UserRole,p['id'])
+        space_controls=QHBoxLayout();space_controls.addWidget(label('Ouvrez un espace pour modifier ses informations ou gérer son archivage.','subtitle',True),1)
+        self.admin_space_filter=QComboBox()
+        for title,value in [('Actifs','active'),('Archivés','archived'),('Tous','all')]:self.admin_space_filter.addItem(title,value)
+        self.admin_space_filter.setAccessibleName('État des espaces')
+        self.admin_space_filter.setCurrentIndex(max(0,self.admin_space_filter.findData(state.get('space_filter','active'))))
+        self.admin_space_filter.setEnabled('archives' in self.server_features);space_controls.addWidget(self.admin_space_filter);sl.addLayout(space_controls)
+        self.admin_space_table=table(['Nom','Type','Coordinateur','État'],[])
+        self.admin_space_filter.currentIndexChanged.connect(self.render_admin_spaces);self.render_admin_spaces()
         def open_space(row,col=0):
-            pid=space_table.item(row,0).data(Qt.UserRole)
+            item=self.admin_space_table.item(row,0)
+            if item is None:return
+            pid=item.data(Qt.UserRole)
             self._process_archives[pid]=True;self.open_process(pid)
-        space_table.cellDoubleClicked.connect(lambda row,col:self.action(open_space,row,col)());sl.addWidget(space_table,1)
+        self.admin_space_table.cellDoubleClicked.connect(lambda row,col:self.action(open_space,row,col)());sl.addWidget(self.admin_space_table,1)
         sr=QHBoxLayout();sr.addStretch();sr.addWidget(button('+ Créer un espace',self.action(self.new_process),True));sl.addLayout(sr)
         tabs.addTab(spaces,'Espaces')
         if 'branding' in self.server_features:
@@ -660,6 +703,18 @@ class MainWindow(QMainWindow):
         hl.addWidget(rt,1);tabs.addTab(history,'Simulations historiques')
         tabs.addTab(table(['Date','Auteur','Action'],[(moment(a['created']),a['author'],a['action']) for a in data['audit']]),'Journal des actions');self.restore_tab(tabs,state);layout.addWidget(tabs,1)
         layout.addWidget(label('La configuration Microsoft 365 ou Outlook et l’activation des envois se font sur la machine serveur avec l’outil en ligne de commande.','subtitle',True))
+
+    def render_admin_spaces(self,*_):
+        state=self.admin_space_filter.currentData()
+        spaces=[p for p in self.admin_spaces if state=='all' or bool(p.get('archived'))==(state=='archived')]
+        self.admin_space_table.setRowCount(len(spaces))
+        for row,space in enumerate(spaces):
+            values=(space['title'],space_kind_label(space['kind']),space['owner_name'],'Archivé' if space.get('archived') else 'Actif')
+            for col,value in enumerate(values):
+                item=QTableWidgetItem(str(value));item.setToolTip(str(value));item.setData(Qt.UserRole,space['id'])
+                self.admin_space_table.setItem(row,col,item)
+            self.admin_space_table.setRowHeight(row,50)
+        if spaces:self.admin_space_table.setCurrentCell(0,0)
 
     def selected_account(self):
         row=self.accounts_table.currentRow()

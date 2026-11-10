@@ -121,7 +121,7 @@ class PlanningPDFTests(unittest.TestCase):
         dialog.title.setText('Projet'); dialog.desc.setPlainText('Description'); dialog.save()
         self.assertEqual(dialog.result(), QDialog.Accepted); self.assertEqual(api.saved['case_number'], 'AFF-99')
         dialog.show(); self.app.processEvents()
-        for kind in ('Processus qualité', 'Sous-processus'):
+        for kind in ('Processus', 'Sous-processus'):
             dialog.kind.setCurrentText(kind)
             self.assertFalse(dialog.nature.isVisible()); self.assertFalse(dialog.case_number.isVisible()); self.assertTrue(dialog.family.isVisible())
         dialog.deleteLater()

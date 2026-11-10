@@ -261,7 +261,7 @@ class Store:
         with self.connect() as c:
             if archived:
                 self.user(c,token)
-            return [dict(r) for r in c.execute('''SELECT p.id,p.title,p.kind,p.description,p.parent_id,p.archived,u.name AS owner_name
+            return [dict(r) for r in c.execute('''SELECT p.id,p.title,p.kind,p.description,p.parent_id,p.archived,p.process_family,u.name AS owner_name
                     FROM processes p JOIN users u ON u.id=p.owner_id WHERE (? OR p.archived=0) ORDER BY p.id''',(bool(archived),))]
 
     def detail(self,token,pid,archived=False):

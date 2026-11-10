@@ -19,6 +19,13 @@ TYPE_LABELS = [('text', 'Texte'), ('number', 'Nombre'), ('date', 'Date'),
 META = Qt.UserRole + 20
 
 
+def localize_buttons(buttons):
+    for role, text in ((QDialogButtonBox.Save, 'Enregistrer'), (QDialogButtonBox.Cancel, 'Annuler'), (QDialogButtonBox.Close, 'Fermer')):
+        widget = buttons.button(role)
+        if widget: widget.setText(text)
+    return buttons
+
+
 class RegisterTabBar(QTabBar):
     """Huit libellés au maximum, sans deuxième paire de flèches Qt."""
     def __init__(self, parent=None):
@@ -180,7 +187,7 @@ class StructureDialog(QDialog):
         self.new = SheetEditor([]); self.tabs.addTab(self.existing, 'Existant'); self.tabs.addTab(self.new, 'Nouveau')
         if new: self.new.new_sheet(); self.tabs.setCurrentIndex(1)
         root.addWidget(self.tabs, 1); self.error = label('', 'error', True); root.addWidget(self.error)
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons = localize_buttons(QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel))
         buttons.accepted.connect(self.save); buttons.rejected.connect(self.reject); root.addWidget(buttons)
 
     def save(self):
@@ -204,7 +211,7 @@ class ImportDialog(QDialog):
         self.warning.setMaximumHeight(140); scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(self.warning)
         scroll.setMaximumHeight(150); root.addWidget(scroll)
         self.error = label('', 'error', True); root.addWidget(self.error)
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons = localize_buttons(QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel))
         buttons.button(QDialogButtonBox.Save).setText('Importer'); buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject); root.addWidget(buttons); self.read()
 
@@ -421,7 +428,7 @@ class StructureController:
         fields = [(col, editor(col)) for col in sheet['columns']]
         for col, widget in fields: form.addRow(col['label'], widget)
         scroll.setWidget(body); root.addWidget(scroll, 1); error_label = label('', 'error', True); root.addWidget(error_label)
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel); root.addWidget(buttons)
+        buttons = localize_buttons(QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)); root.addWidget(buttons)
         buttons.rejected.connect(dialog.reject)
         def save():
             try:
@@ -485,7 +492,7 @@ class StructureController:
                       cols.get(change['column_id'], ''), change['old'], change['new']]
             for col, value in enumerate(values):
                 text = str(value) if value is not None else ''; item = QTableWidgetItem(text[:2000]); item.setToolTip(text[:4000]); table.setItem(row, col, item)
-        root.addWidget(table); buttons = QDialogButtonBox(QDialogButtonBox.Close); buttons.rejected.connect(dialog.reject); root.addWidget(buttons); dialog.exec()
+        root.addWidget(table); buttons = localize_buttons(QDialogButtonBox(QDialogButtonBox.Close)); buttons.rejected.connect(dialog.reject); root.addWidget(buttons); dialog.exec()
 
     def form_fields(self, form, document):
         if not self.state: return

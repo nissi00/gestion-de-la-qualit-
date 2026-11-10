@@ -672,6 +672,7 @@ class QualityPanel(QWidget):
         self.render_cover()
         self.render_revision_summary()
         self.restore_state(state)
+        self.structure.finish_reload()
         self.update_actions()
         return True
 
@@ -731,6 +732,8 @@ class QualityPanel(QWidget):
                 continue
             rows.append(row)
         fill_table(self.history_table, HISTORY_COLUMNS, rows)
+        if hasattr(self, 'structure'):
+            self.structure.decorate_history()
         restore_table(self.history_table, previous)
         self.history_count.setText(f'{len(rows)} révision(s) affichée(s)')
 

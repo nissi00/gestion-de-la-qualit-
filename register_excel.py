@@ -69,7 +69,7 @@ def _date_styles(book):
     return result
 
 
-def read_workbook(path, *, header_rows=None, existing_names=()):
+def read_workbook(path, *, header_rows=None, existing_names=(), transform=None):
     path = Path(path)
     if path.suffix.lower() not in ('.xlsx', '.xlsm'):
         raise Error('Choisissez un classeur .xlsx ou .xlsm. Le format .xls doit être converti dans Excel.')
@@ -81,7 +81,8 @@ def read_workbook(path, *, header_rows=None, existing_names=()):
             if len(infos) > 2048 or sum(i.file_size for i in infos) > MAX_EXPANDED_BYTES or len({i.filename for i in infos}) != len(infos):
                 raise Error('Archive Excel trop volumineuse ou entrées en double.')
             book = _Workbook(archive)
-            return _read(book, header_rows or {}, existing_names)
+            result = _read(book, header_rows or {}, existing_names)
+            return transform(book, result) if transform else result
     except Error:
         raise
     except (OSError, KeyError, ValueError, TypeError, IndexError, OverflowError, ET.ParseError,
@@ -165,7 +166,8 @@ def _read(book, header_rows, existing_names):
         for number, values in sorted(by_row.items()):
             if number == header:
                 continue
-            row = dict(id=identifier('r'), sheet_id=raw['id'], values={columns[col-1]['id']: value for col, value in values.items()})
+            row = dict(id=identifier('r'), sheet_id=raw['id'], source_row=number,
+                       values={columns[col-1]['id']: value for col, value in values.items()})
             rows.append(row)
             for col in range(1, max_col+1):
                 address_map[(raw['id'], column_name(col)+str(number))] = (row['id'], columns[col-1]['id'])

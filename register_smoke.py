@@ -10,13 +10,13 @@ from zipfile import ZipFile
 
 def run_check(destination):
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout
+    from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QDialog
     from core import Store
     from transport import Server, Client
     from quality_ui import QualityPanel
     from register_excel import read_workbook
     from register_structure import identifier
-    from register_ui import META
+    from register_ui import META, ImportDialog
     from version import APP_VERSION
     result = dict(ok=False, version=APP_VERSION)
     app = QApplication.instance() or QApplication([])
@@ -47,6 +47,22 @@ def run_check(destination):
                 api.request('/processes/1/quality/structure', layout); panel.reload(); app.processEvents()
                 panel.tabs.setCurrentIndex(0); app.processEvents(); assert panel.structure.right.isEnabled()
                 panel.structure.right.click(); app.processEvents(); assert panel.tabs.currentIndex() == 8
+                # Même bouton que dans le client : le modèle connu remplit la
+                # Liste Maître ; sa colonne supplémentaire ne crée pas de doublon.
+                model_path=root/'modele.xlsx'
+                with ZipFile(model_path,'w')as z:
+                    z.writestr('xl/workbook.xml',f'<workbook xmlns="{ns}" xmlns:r="{rel}"><sheets><sheet name="Liste Maître" sheetId="1" r:id="s1"/></sheets></workbook>')
+                    z.writestr('xl/_rels/workbook.xml.rels',f'<Relationships><Relationship Id="s1" Type="{rel}/worksheet" Target="worksheets/s1.xml"/></Relationships>')
+                    labels=['Référence','Intitulé','Site'];values=['PR-SMQ-777','Document fictif','Paris']
+                    xml=''.join(f'<row r="{row}">'+''.join(f'<c r="{chr(65+i)}{row}" t="inlineStr"><is><t>{value}</t></is></c>'for i,value in enumerate(items))+'</row>'for row,items in ((1,labels),(2,values)))
+                    z.writestr('xl/worksheets/s1.xml',f'<worksheet xmlns="{ns}"><sheetData>{xml}</sheetData></worksheet>')
+                before=panel.tabs.count();dialog=ImportDialog(model_path,panel.structure)
+                assert dialog.payload['mapped_sheets']==1 and dialog.payload['added_sheets']==0
+                dialog.save();assert dialog.result()==QDialog.Accepted
+                panel.reload();app.processEvents();assert panel.tabs.count()==before
+                assert panel.documents_table.rowCount()==1 and panel.documents_table.item(0,panel.documents_table.columnCount()-1).text()=='Paris'
+                assert panel.tabs.currentIndex()==0
+                result['native_mapping']=True
                 result.update(pagination=True, ok=True)
             finally:
                 if host is not None: host.close(); host.deleteLater(); app.processEvents()

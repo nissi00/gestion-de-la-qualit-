@@ -219,7 +219,7 @@ class RegisterStore:
                 raise Error('Le retrait d’une colonne existante est désactivé pour préserver ses données.')
             if kind in ('master', 'history') and [c['id'] for c in columns if c['native']] != [c['id'] for c in existing['columns'] if c['native']]:
                 raise Error('L’ordre des colonnes documentaires intégrées est conservé.')
-            if kind not in ('master', 'table') and seen - old_cols.keys():
+            if kind not in ('master', 'history', 'table') and seen - old_cols.keys():
                 raise Error('Ajoutez une feuille libre pour de nouvelles colonnes hors Liste Maître.')
             result.append(dict(id=sid, name=name, kind=kind, columns=columns))
         if previous.keys() - ids:
@@ -330,11 +330,19 @@ class RegisterStore:
             self._version(data, layout['version'], 'layout_version')
             rows = self._rows(c, pid)
             sheets = self._resolved(layout['sheets'], rows)
-            sheet = next((s for s in sheets if s['id'] == sid and s['kind'] == 'table'), None)
+            sheet = next((s for s in sheets if s['id'] == sid and s['kind'] in ('table', 'history')), None)
             if sheet is None:
                 raise Error('Feuille libre introuvable.', 404)
             old = next((r for r in rows if r['id'] == rid and r['sheet_id'] == sid), None) if rid else None
-            if rid and old is None:
+            if sheet['kind'] == 'history':
+                match = re.fullmatch(r'history-([1-9][0-9]*)', rid or '')
+                if not match or not c.execute('SELECT 1 FROM quality_history WHERE id=? AND pid=?', (int(match[1]), pid)).fetchone():
+                    raise Error('Ligne historique introuvable.', 404)
+                if old is None:
+                    self._version(data, 0)
+                    if c.execute('SELECT 1 FROM register_rows WHERE id=?', (rid,)).fetchone():
+                        raise Error('Identifiant de ligne déjà utilisé.', 409)
+            elif rid and old is None:
                 raise Error('Ligne introuvable.', 404)
             if old:
                 self._version(data, old['version'])
@@ -344,6 +352,8 @@ class RegisterStore:
             raw = data.get('values')
             if type(raw) is not dict or set(raw) - columns.keys():
                 raise Error('Valeurs de ligne invalides.')
+            if sheet['kind'] == 'history' and any(columns[cid].get('native') for cid in raw):
+                raise Error('L’historique documentaire intégré reste en lecture seule.')
             values = dict(old['values']) if old else {}
             for cid, value in raw.items():
                 col = dict(columns[cid])

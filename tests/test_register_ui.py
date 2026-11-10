@@ -140,5 +140,23 @@ class RegisterUITests(unittest.TestCase):
         self.assertIsNone(self.panel.structure.state); self.assertFalse(self.panel.structure.free_pages)
         self.assertEqual(self.panel.documents_table.rowCount(), 0); self.assertFalse(self.panel.tabs.isEnabled())
 
+    def test_comparative_import_maps_original_tabs_and_exposes_extra_history_cell(self):
+        from test_register_mapping import HEADERS,DOCUMENT,HISTORY,REVISION
+        path=Path(self.tmp.name)/'modele.xlsx'
+        workbook(path,[('Liste Maître',cells([HEADERS+['Site'],DOCUMENT+['Paris']])),
+                      ('Historique des révisions',cells([HISTORY+['Observation'],REVISION+['Note source']]))])
+        dialog=ImportDialog(path,self.panel.structure)
+        self.assertIn('2 feuille(s) rattachée(s)',dialog.summary.text())
+        self.assertEqual(dialog.payload['added_sheets'],0)
+        dialog.save();self.assertEqual(dialog.result(),QDialog.Accepted);self.panel.reload();self.events()
+        self.assertEqual(self.panel.tabs.count(),7);self.assertEqual(self.panel.tabs.currentIndex(),0)
+        self.assertEqual(self.panel.documents_table.rowCount(),1)
+        self.assertEqual(self.panel.documents_table.item(0,self.panel.documents_table.columnCount()-1).text(),'Paris')
+        table=self.panel.history_table;self.assertEqual(table.item(0,table.columnCount()-1).text(),'Note source')
+        self.assertFalse(bool(table.item(0,0).flags() & Qt.ItemIsEditable))
+        meta=table.item(0,table.columnCount()-1).data(META)
+        self.panel.structure.save_cell(meta,'Note corrigée');self.events()
+        self.assertEqual(self.panel.history_table.item(0,table.columnCount()-1).text(),'Note corrigée')
+
 
 if __name__ == '__main__': unittest.main()

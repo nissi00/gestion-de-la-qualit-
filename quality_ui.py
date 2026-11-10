@@ -289,6 +289,8 @@ class DocumentForm(QualityForm):
         if document:
             self.form.addRow(label('L’indice se modifie par « Nouvelle révision ». La date d’effet peut être corrigée ici.', 'subtitle', True))
         self.buttons.button(QDialogButtonBox.Save).setEnabled(owner.can_edit)
+        if hasattr(owner, 'structure'):
+            owner.structure.form_fields(self, document)
 
     def browse_location(self):
         name, _ = QFileDialog.getOpenFileName(self, 'Fichier du serveur commun', self.location.text())
@@ -345,6 +347,12 @@ class DocumentForm(QualityForm):
                 payload['confirm_reference_change'] = True
         else:
             payload['indice'] = self.indice.text().strip()
+        try:
+            if hasattr(self.owner, 'structure'):
+                self.owner.structure.form_payload(self, payload)
+        except Error as error:
+            self.report_error(error)
+            return
         self.post(suffix, payload)
 
 
@@ -526,11 +534,15 @@ class QualityPanel(QWidget):
         self.error.hide()
         self.layout.addWidget(self.error)
         self.tabs = QTabWidget()
-        self.tabs.setUsesScrollButtons(True)
+        from register_ui import RegisterTabBar
+        self.tabs.setTabBar(RegisterTabBar(self.tabs))
+        self.tabs.setUsesScrollButtons(False)
         self.tabs.setDocumentMode(True)
-        self.tabs.setElideMode(Qt.ElideNone)
+        self.tabs.setElideMode(Qt.ElideRight)
         self.layout.addWidget(self.tabs, 1)
         self._build_pages()
+        from register_ui import StructureController
+        self.structure = StructureController(self, actions)
         self.reload()
 
     def _build_pages(self):
@@ -646,6 +658,12 @@ class QualityPanel(QWidget):
         self.import_button.setEnabled(not snapshot.get('documents') and not snapshot.get('history') and self.can_manage)
         self.import_button.setToolTip('L’import est réservé à un registre vide.')
         self.tabs.setEnabled(True)
+        try:
+            self.structure.load()
+        except Error as error:
+            self.structure.clear()
+            self.report_error(error)
+            return False
         self._fill_choices()
         self.render_documents()
         self.render_history()
@@ -691,6 +709,8 @@ class QualityPanel(QWidget):
                 and (self.obsolete.isChecked() or row.get('status') != 'Obsolète')
                 and (not query or query in ' '.join(text_value(row.get(k)) for k, _ in DOCUMENT_COLUMNS).casefold())]
         fill_table(self.documents_table, DOCUMENT_COLUMNS, rows)
+        if hasattr(self, 'structure'):
+            self.structure.decorate_master()
         restore_table(self.documents_table, previous)
         self.master_count.setText(f'{len(rows)} document(s) affiché(s) · {len(self.snapshot.get("documents", []))} au total')
         self.update_actions()
@@ -883,6 +903,8 @@ class QualityPanel(QWidget):
         self._restore_serial += 1
         self.snapshot = {}
         self.can_edit = self.can_manage = False
+        if hasattr(self, 'structure'):
+            self.structure.clear()
         self.documents_table.setRowCount(0)
         self.history_table.setRowCount(0)
         self.master_count.clear()
@@ -951,6 +973,17 @@ class QualityPanel(QWidget):
             self._exec_form(SettingsForm(self))
 
     def import_excel(self):
+        if self.can_manage and self.structure.state:
+            path, _ = QFileDialog.getOpenFileName(self, 'Importer un classeur Excel', '', 'Classeur Excel (*.xlsx *.xlsm)')
+            if path:
+                try:
+                    from register_ui import ImportDialog
+                    if ImportDialog(path, self.structure).exec() == QDialog.Accepted:
+                        self.reload()
+                        self.changed.emit()
+                except Error as error:
+                    self.report_error(error)
+            return
         if not self.can_manage or self.snapshot.get('documents') or self.snapshot.get('history'):
             return
         path, _ = QFileDialog.getOpenFileName(self, 'Importer un registre Excel', '', 'Registre Excel (*.xlsx *.xlsm)')

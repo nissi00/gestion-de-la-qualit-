@@ -71,13 +71,17 @@ class HomeSpacesTests(unittest.TestCase):
             self.capture(name)
         self.assertTrue(w.home_scroll.verticalScrollBar().maximum()>0)
 
-    def test_family_and_type_filter_include_subprocesses_and_restore_on_back(self):
+    def test_family_and_type_filter_hide_subprocesses_and_restore_on_back(self):
         w=self.window
         self.assertEqual([w.type_filter.itemText(i) for i in range(w.type_filter.count())],['Tous les types','Projet','Processus'])
         self.assertFalse(any(c.text()=='Inclure les archives' for c in w.findChildren(QCheckBox)))
         w.family_filter.setCurrentText('Réalisation');self.events()
-        self.assertEqual(w.type_filter.currentText(),'Processus');self.assertEqual(set(w.card_widgets),{3})
-        self.assertTrue(any(label.text()=='SOUS-PROCESSUS' for label in w.card_widgets[3].findChildren(QLabel)))
+        self.assertEqual(w.type_filter.currentText(),'Processus');self.assertEqual(set(w.card_widgets),set())
+        self.assertNotIn(3,w.card_widgets)
+        w.open_process(2);self.events()
+        self.assertEqual(w.pid,2)
+        w.open_process(3);self.events();self.assertEqual(w.pid,3)
+        w.home();self.events()
         w.type_filter.setCurrentText('Projet');self.assertFalse(w.family_filter.isEnabled())
         self.assertEqual(w.family_filter.currentData(),'');self.assertEqual(set(w.card_widgets),{1,4})
         w.type_filter.setCurrentText('Tous les types');self.assertTrue(w.family_filter.isEnabled())
@@ -114,7 +118,7 @@ class HomeSpacesTests(unittest.TestCase):
             self.assertFalse({'case_number','project_start','project_type','tasks','members'} & card.keys())
         with self.assertRaises(Error) as cm:visitor.request(f'/processes/{pid}')
         self.assertEqual(cm.exception.status,401)
-        self.window.logout();self.assertEqual(len(self.window.card_widgets),5)
+        self.window.logout();self.assertEqual(len(self.window.card_widgets),4)
 
     def test_display_rename_retains_three_types_and_saved_legacy_kind(self):
         process=self.api.request('/processes/2')['process'];form=SpaceForm(self.api,process,parent=self.window)
@@ -138,7 +142,7 @@ class HomeSpacesTests(unittest.TestCase):
         self.window.demo=False
         with patch.object(self.api,'request',side_effect=old_server):
             self.window.home();self.events()
-            self.assertFalse(self.window.family_filter.isEnabled());self.assertEqual(len(self.window.card_widgets),4)
-            self.window.type_filter.setCurrentText('Processus');self.assertEqual(set(self.window.card_widgets),{2,3})
+            self.assertFalse(self.window.family_filter.isEnabled());self.assertEqual(len(self.window.card_widgets),3)
+            self.window.type_filter.setCurrentText('Processus');self.assertEqual(set(self.window.card_widgets),{2})
 
 if __name__=='__main__':unittest.main()

@@ -56,13 +56,13 @@ def package_release(client_dir, launcher_exe, publisher_exe, server_dir, output,
             'Toolhub doit lancer TechProcessDemarrer.exe, pas le programme en cache.\n'
             'Le premier lanceur remplace une fois votre ancien raccourci.\n'
             'Les données existantes restent hors des dossiers de versions.\n', encoding='utf-8')
-        for name in ('UPDATE_AUTOMATIQUE.md', 'GUIDE_TECHNIQUE.md', 'MAIL_MICROSOFT365.md', 'MAIL_OUTLOOK.md', 'GESTION_ET_PLANNING.md', 'REGISTRE_QUALITE.md', 'MODELISATION.md', 'THIRD_PARTY_NOTICES.md', 'ACCUEIL_ESPACES.md'):
+        for name in ('UPDATE_AUTOMATIQUE.md', 'GUIDE_TECHNIQUE.md', 'MAIL_MICROSOFT365.md', 'MAIL_OUTLOOK.md', 'GESTION_ET_PLANNING.md', 'REGISTRE_QUALITE.md', 'REGISTRE_ADAPTABLE.md', 'MODELISATION.md', 'THIRD_PARTY_NOTICES.md', 'ACCUEIL_ESPACES.md'):
             if (ROOT / name).is_file():
                 shutil.copy2(ROOT / name, initial / name)
         zip_directory(initial, output / f'TechProcess-Installation-{version}.zip')
     if not (server_dir / 'TechProcessServeur.exe').is_file():
         raise ValueError('TechProcessServeur.exe absent de la construction.')
-    for name in ('MODELISATION.md','THIRD_PARTY_NOTICES.md','ACCUEIL_ESPACES.md'):
+    for name in ('MODELISATION.md','THIRD_PARTY_NOTICES.md','ACCUEIL_ESPACES.md','REGISTRE_ADAPTABLE.md'):
         if (ROOT/name).is_file():shutil.copy2(ROOT/name,server_dir/name)
     zip_directory(server_dir, output / f'TechProcess-Serveur-{version}.zip')
     return manifest

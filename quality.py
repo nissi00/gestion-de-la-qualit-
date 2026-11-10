@@ -406,7 +406,7 @@ class QualityStore:
                     numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
                                         reference=_reference(kind['code'], process['code'], n)))
             return {'process': p, 'can_edit': not bool(p['archived']), 'can_manage': bool(manager),
-                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier'], 'history': history, 'settings': settings, 'next_numbers': numbers,
+                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure'], 'history': history, 'settings': settings, 'next_numbers': numbers,
                     'stats': {'total': len(docs), 'by_status': by_status,
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
                               'due_soon': sum(d['review_alert'] == '< 3 mois' for d in docs),
@@ -460,6 +460,11 @@ class QualityStore:
                               writer=values['writer'], verifier=values['verifier'], approver=values['approver']),
                               u['id'], u['name'], old)
             self.store.audit(c, u['id'], pid, ('Modification de la fiche documentaire ' if old else 'Création de la fiche documentaire ') + reference)
+            self.store.register.save_native(c, u, pid, did, data)
+            if old:
+                for key in FIELDS:
+                    if old[key] != values[key]:
+                        self.store.register._log(c, u, pid, 'Cellule documentaire modifiée', 'native-master', str(did), key, old[key], values[key])
             doc = self._render(self._document(c, pid, did), settings)
             doc['task_ids'] = self._task_ids(c, did)
             return {'ok': True, 'id': did, 'reference': reference, 'version': doc['version'], 'document': doc}

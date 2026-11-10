@@ -14,6 +14,9 @@ QLabel#title {font-size:27px;font-weight:700;color:#153b52;}
 QLabel#subtitle {color:#718293;}
 QLabel#eyebrow {font-size:10px;font-weight:700;color:#006a7b;}
 QLabel#cardTitle {font-size:18px;font-weight:700;color:#183d52;}
+QLabel#homeCardTitle {font-size:15px;font-weight:700;color:#183d52;}
+QLabel#homeCardFamily {font-size:11px;color:#006a7b;}
+QLabel#homeSectionTitle {font-size:18px;font-weight:700;color:#004d79;}
 QLabel#value {font-size:29px;font-weight:700;color:#004d79;}
 QLabel#error {color:#b73d4b;}
 QLabel#note {background:#fff3e4;color:#995e1e;padding:10px;border-radius:6px;}
@@ -21,6 +24,8 @@ QLabel#chip {background:#e8f3f4;color:#006a7b;padding:4px 8px;border-radius:5px;
 QFrame#side {background:#12384f;border:none;}
 QFrame#side QLabel {color:#d8e7ee;}
 QFrame#card,QFrame#metric,QFrame#panel {background:white;border:1px solid #e0e8ee;border-radius:11px;}
+QFrame#homeSpaceCard {background:#f8fafc;border:1px solid #dce6ed;border-radius:8px;}
+QFrame#homeSpaceCard:hover {border-color:#6fa6b6;background:#f0f7f9;}
 QFrame#card:hover {border-color:#9bbfcb;}
 QFrame#top {background:white;border-bottom:1px solid #e2eaf0;}
 QPushButton {background:white;border:1px solid #dbe5eb;border-radius:7px;padding:9px 14px;color:#24485f;font-weight:600;}

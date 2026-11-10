@@ -2,7 +2,7 @@
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QComboBox, QDateEdit, QLineEdit, QTextEdit
 from widgets import Form, label
-from space_fields import PROCESS_FAMILIES, PROJECT_TYPES
+from space_fields import PROCESS_FAMILIES, PROJECT_TYPES, SPACE_KINDS, space_kind_label
 
 
 class SpaceForm(Form):
@@ -12,10 +12,11 @@ class SpaceForm(Form):
         self.api, self.process, self.supports_details = api, process, supports_details
         self.setMinimumWidth(620)
         self.title = QLineEdit(process['title'] if process else '')
-        self.kind = QComboBox(); self.kind.addItems(['Projet', 'Processus qualité', 'Sous-processus'])
+        self.kind = QComboBox()
+        for kind in SPACE_KINDS:self.kind.addItem(space_kind_label(kind),kind)
         self.desc = QTextEdit(); self.desc.setMaximumHeight(85)
         if process:
-            self.kind.setCurrentText(process['kind']); self.desc.setPlainText(process['description'])
+            self.kind.setCurrentIndex(max(0,self.kind.findData(process['kind']))); self.desc.setPlainText(process['description'])
         self.nature = QComboBox(); self.nature.addItems(PROJECT_TYPES)
         self.nature.setCurrentText((process or {}).get('project_type') or 'Interne')
         self.case_number = QLineEdit((process or {}).get('case_number', '')); self.case_number.setMaxLength(100)
@@ -56,7 +57,7 @@ class SpaceForm(Form):
     def save(self):
         from core import Error
         try:
-            data = dict(title=self.title.text(), kind=self.kind.currentText(), description=self.desc.toPlainText(),
+            data = dict(title=self.title.text(), kind=self.kind.currentData(), description=self.desc.toPlainText(),
                 owner_id=self.owner.currentData(), parent_id=self.parent_space.currentData())
             if self.supports_details:
                 data.update(project_type=self.nature.currentText(), case_number=self.case_number.text(),

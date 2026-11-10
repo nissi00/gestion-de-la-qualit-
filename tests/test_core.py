@@ -44,7 +44,7 @@ class BusinessTests(unittest.TestCase):
 
     def test_public_cards_only(self):
         cards=self.s.cards();self.assertEqual(len(cards),4)
-        self.assertEqual(set(cards[0]),{'id','title','kind','description','parent_id','owner_name','archived'})
+        self.assertEqual(set(cards[0]),{'id','title','kind','description','parent_id','owner_name','archived','process_family'})
         self.error(401,lambda:self.s.detail('',1))
 
     def test_permissions_and_independent_children(self):

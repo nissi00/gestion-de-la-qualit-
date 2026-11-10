@@ -1,6 +1,6 @@
 # Registre documentaire qualité
 
-Le registre comprend maintenant des feuilles libres configurables, en complément du modèle documentaire décrit ici. L’import Excel de l’interface reprend la structure des feuilles sans interpréter les champs. Voir [Registre adaptable](REGISTRE_ADAPTABLE.md) pour ce fonctionnement et ses limites. Les fiches documentaires existantes, leurs références et les associations au planning sont conservées.
+Le registre comprend des feuilles libres configurables, en complément du modèle documentaire décrit ici. L’import compare le classeur au modèle, alimente les rubriques reconnues et ajoute les compléments. Voir [Registre adaptable](REGISTRE_ADAPTABLE.md) pour ce fonctionnement et ses limites. Les fiches documentaires existantes, leurs références et les associations au planning sont conservées.
 
 Ouvrir un espace protégé, puis l'onglet **Registre qualité**. Les tableaux sont propres à cet espace ; les utilisateurs extérieurs à l'espace ne peuvent pas consulter son registre. Les références et numéros déjà utilisés restent réservés à l'échelle de l'entreprise.
 
@@ -32,9 +32,9 @@ Le retrait d'un document se fait par le statut **Obsolète**, sans effacer sa fi
 
 ## Reprendre le classeur existant
 
-Le coordinateur ou l’administrateur peut utiliser **Importer le registre Excel**, vérifier les feuilles, les colonnes et la ligne d’en-tête dans l’aperçu, puis confirmer. Les feuilles sont ajoutées sans écraser les fiches existantes. Des noms identiques reçoivent un suffixe. Les nouvelles feuilles libres ne sont pas automatiquement transformées en fiches documentaires métier.
+Le coordinateur ou l’administrateur peut utiliser **Importer le registre Excel**, vérifier les destinations proposées et la ligne d’en-tête dans l’aperçu, puis confirmer. Les feuilles correspondant au modèle alimentent leurs rubriques ; les colonnes et feuilles supplémentaires sont conservées. Les fiches existantes ne sont pas écrasées et les références déjà présentes dans cet espace sont reconnues.
 
-Le classeur est lu localement ; seules sa structure et ses valeurs sont envoyées au service. Aucune macro n’est exécutée et le fichier Excel n’est pas conservé. Dans les feuilles libres, les formules deviennent leurs valeurs en cache et ne sont pas recalculées. Les règles métier décrites ci-dessous concernent seulement les fiches documentaires intégrées et l’ancien import spécialisé, maintenu pour compatibilité avec les anciens clients.
+Le classeur est lu localement ; seules sa structure et ses valeurs sont envoyées au service. Aucune macro n’est exécutée et le fichier Excel n’est pas conservé. Dans les feuilles libres, les formules deviennent leurs valeurs en cache et ne sont pas recalculées. L’import comparatif réutilise les règles métier des fiches reconnues ; l’ancien point d’entrée spécialisé reste disponible pour les anciens clients.
 
 L'import est limité à 8 Mo compressés, 24 Mo décompressés et 5 000 fiches ou entrées historiques. Il ne remplace pas un registre déjà utilisé. Une référence déjà utilisée dans un autre espace annule l'import complet ; aucune reprise partielle n'est enregistrée.
 

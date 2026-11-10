@@ -155,7 +155,7 @@ class SheetEditor(QWidget):
             choices = QTextEdit('\n'.join(col.get('options', []))); choices.setReadOnly(bool(col.get('native')))
             choices.setToolTip('Une option par ligne. Modifier cette liste remplace sa liaison éventuelle à une autre feuille.')
             self.columns.setCellWidget(row, 2, choices); self.columns.setRowHeight(row, 76)
-        self.add_column.setEnabled(bool(sheet) and sheet['kind'] in ('table', 'master'))
+        self.add_column.setEnabled(bool(sheet) and sheet['kind'] in ('table', 'master', 'history'))
 
     def new_sheet(self):
         self.commit()
@@ -205,7 +205,7 @@ class ImportDialog(QDialog):
         super().__init__(controller.panel); self.path, self.controller = path, controller
         self.setWindowTitle('Aperçu de l’import Excel'); self.resize(1000, 680)
         root = QVBoxLayout(self)
-        root.addWidget(label('Chaque feuille Excel devient un tableau. Les feuilles existantes sont conservées.', 'subtitle', True))
+        self.summary = label('Comparaison du classeur avec le modèle du registre…', 'subtitle', True); root.addWidget(self.summary)
         self.tabs = QTabWidget(); self.tabs.setUsesScrollButtons(True); root.addWidget(self.tabs, 1)
         self.headers = {}; self.payload = {}; self.warning = label('', 'note', True)
         self.warning.setMaximumHeight(140); scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(self.warning)
@@ -216,23 +216,24 @@ class ImportDialog(QDialog):
         buttons.rejected.connect(self.reject); root.addWidget(buttons); self.read()
 
     def read(self, focus=0):
-        from register_excel import read_workbook
-        self.payload = read_workbook(self.path, header_rows=self.headers,
-            existing_names=[s['name'] for s in self.controller.state['layout']['sheets']])
+        from register_import import read_import_plan
+        self.payload = read_import_plan(self.path, self.controller.state['layout'], header_rows=self.headers)
+        self.summary.setText(f"{self.payload['mapped_sheets']} feuille(s) rattachée(s) au modèle · {self.payload['added_sheets']} nouvelle(s) feuille(s) · {self.payload['added_columns']} colonne(s) supplémentaire(s). Les données existantes sont conservées.")
         while self.tabs.count():
             page = self.tabs.widget(0); self.tabs.removeTab(0); page.deleteLater()
-        for sheet in self.payload['sheets']:
+        for sheet in self.payload['preview']:
             page = QWidget(); layout = QVBoxLayout(page); controls = QHBoxLayout()
+            layout.addWidget(label(sheet['mapping'], 'eyebrow', True))
             controls.addWidget(label('Ligne des en-têtes Excel')); header = QSpinBox(); header.setRange(0, 1000000); header.setSpecialValueText('Sans en-têtes')
             header.setValue(sheet['header_row']); controls.addWidget(header); controls.addStretch(); layout.addLayout(controls)
             preview = QTableWidget(0, len(sheet['columns'])); preview.setHorizontalHeaderLabels([c['label'] for c in sheet['columns']])
             preview.setEditTriggers(QAbstractItemView.NoEditTriggers)
-            rows = [r for r in self.payload['rows'] if r['sheet_id'] == sheet['id']]
+            rows = sheet.get('preview_rows', [])
             preview.setRowCount(min(20, len(rows)))
             for row, data in enumerate(rows[:20]):
                 for col, definition in enumerate(sheet['columns']):
                     preview.setItem(row, col, QTableWidgetItem(display(data['values'].get(definition['id'], ''), definition)))
-            layout.addWidget(preview, 1); layout.addWidget(label(f'{len(rows)} ligne(s) · {len(sheet["columns"])} colonne(s) · aperçu de 20 lignes maximum', 'subtitle'))
+            layout.addWidget(preview, 1); layout.addWidget(label(f'{sheet.get("preview_count",len(rows))} ligne(s) · {len(sheet["columns"])} colonne(s) · aperçu de 20 lignes maximum', 'subtitle'))
             self.tabs.addTab(page, sheet['name'])
             header.valueChanged.connect(lambda value, name=sheet['source_name'], index=self.tabs.count()-1: self.change_header(name, value, index))
         self.tabs.setCurrentIndex(min(focus, self.tabs.count()-1)); self.warning.setText('\n'.join(self.payload['warnings']))
@@ -248,12 +249,12 @@ class ImportDialog(QDialog):
 
     def save(self):
         try:
-            result = self.controller.post('/workbook', dict(version=self.controller.state['layout']['version'],
-                sheets=self.payload['sheets'], rows=self.payload['rows']))
+            result = self.controller.post('/import-auto', dict(version=self.controller.state['layout']['version'],
+                **{k:self.payload[k] for k in ('sheets','rows','native','master_values','history_values')}))
         except Error as error:
             self.error.setText(str(error)); self.controller.panel.report_error(error) if error.status in (401, 403) else None
             return
-        self.controller.focus_sheet = self.payload['sheets'][0]['id']; self.accept()
+        self.controller.focus_sheet = self.payload['focus']; self.accept()
 
 
 class FreeSheet(QWidget):
@@ -298,7 +299,7 @@ class FreeSheet(QWidget):
 
 class StructureController:
     def __init__(self, panel, actions):
-        self.panel, self.state = panel, None; self.free_pages = {}; self.focus_sheet = None; self.page = 0
+        self.panel, self.state = panel, None; self.free_pages = {}; self.focus_sheet = None; self.page = 0; self._pending_focus = None
         self.gear = button('⚙', self.advanced); self.gear.setFixedSize(34, 34)
         self.gear.setStyleSheet('color:#718293;padding:2px;font-size:19px;')
         self.gear.setToolTip('Réglages avancés du registre'); self.gear.setAccessibleName('Réglages avancés du registre')
@@ -317,21 +318,25 @@ class StructureController:
         panel.documents_table.setItemDelegate(CellDelegate(self.save_cell, panel.report_error, panel.documents_table))
         panel.documents_table.horizontalHeader().sectionDoubleClicked.connect(lambda index: self.rename_column('native-master', index))
         panel.history_table.horizontalHeader().sectionDoubleClicked.connect(lambda index: self.rename_column('native-history', index))
+        panel.history_table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        panel.history_table.setItemDelegate(CellDelegate(self.save_cell, panel.report_error, panel.history_table))
 
     def post(self, suffix, data):
         return self.panel.api.request(self.panel.endpoint + suffix, data)
 
     def load(self):
+        self._pending_focus = self.focus_sheet
         if 'register_structure' not in self.panel.snapshot.get('features', []):
             self.clear(); return
         self.state = self.panel.api.request(self.panel.endpoint + '/structure')
         self.gear.setVisible(self.state['can_manage']); self.plus.setEnabled(self.state['can_manage'])
         self.audit.show(); self.corner.show(); self.sync_tabs(); self.native_headers()
-        self.panel.import_button.setEnabled(self.state['can_manage'])
-        self.panel.import_button.setToolTip('Importer des feuilles sans écraser celles déjà présentes.')
+        mapping = 'register_mapping' in self.panel.snapshot.get('features', [])
+        self.panel.import_button.setEnabled(self.state['can_manage'] and mapping)
+        self.panel.import_button.setToolTip('Mapper le modèle reconnu et ajouter les compléments.' if mapping else 'Mettez à jour le serveur pour activer l’import comparatif.')
 
     def clear(self):
-        self.state = None; self.gear.hide(); self.audit.hide(); self.corner.hide()
+        self.state = None; self._pending_focus=None; self.gear.hide(); self.audit.hide(); self.corner.hide()
         for page in self.free_pages.values():
             index = self.panel.tabs.indexOf(page)
             if index >= 0: self.panel.tabs.removeTab(index)
@@ -422,6 +427,27 @@ class StructureController:
         except Error as error:
             self.panel.report_error(error)
 
+    def decorate_history(self):
+        if not self.state: return
+        table = self.panel.history_table; sorting=table.isSortingEnabled(); table.setSortingEnabled(False)
+        columns=next(s['columns'] for s in self.state['layout']['sheets'] if s['id']=='native-history')
+        extra_rows={r['id']:r for r in self.state['rows'] if r['sheet_id']=='native-history'}
+        self.native_headers()
+        for row in range(table.rowCount()):
+            first=table.item(row,0)
+            if first is None: continue
+            rid='history-'+str(first.data(Qt.UserRole)); data=extra_rows.get(rid,dict(values={},version=0))
+            for index,col in enumerate(columns):
+                item=table.item(row,index)
+                if col.get('native'):
+                    if item: item.setFlags(item.flags() & ~Qt.ItemIsEditable); item.setData(META,None)
+                    continue
+                value=data['values'].get(col['id'],'')
+                if item is None: item=QTableWidgetItem();table.setItem(row,index,item)
+                item.setText(display(value,col));item.setData(META,dict(sheet_id='native-history',row_id=rid,column=col,value=value,version=data['version']))
+                item.setFlags((item.flags()|Qt.ItemIsEditable) if self.state['can_edit'] else (item.flags() & ~Qt.ItemIsEditable))
+        table.setSortingEnabled(sorting)
+
     def row_form(self, sheet):
         dialog = QDialog(self.panel); dialog.setWindowTitle('Nouvelle ligne · '+sheet['name']); dialog.resize(520, 500)
         root = QVBoxLayout(dialog); scroll = QScrollArea(); scroll.setWidgetResizable(True); body = QWidget(); form = QFormLayout(body)
@@ -479,6 +505,13 @@ class StructureController:
     def tab_changed(self, index):
         if self.state and index >= 0 and index//8 != self.page:
             self.page = index//8; self.paginate()
+
+    def finish_reload(self):
+        if not self._pending_focus:return
+        for index in range(self.panel.tabs.count()):
+            if self.panel.tabs.widget(index).property('sheet_id')==self._pending_focus:
+                self.page=index//8;self.paginate();self.panel.tabs.setCurrentIndex(index);break
+        self._pending_focus=None
 
     def history(self):
         if not self.state: return

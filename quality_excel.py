@@ -223,6 +223,8 @@ def _documents(book):
         raise Error('Le classeur ne contient pas de feuille Liste Maître.')
     rows = _rows(cells)
     header, columns = _header(rows, {'reference', 'type', 'processus', 'n'})
+    if 'intituledudocument' not in columns and 'intitule' in columns:
+        columns['intituledudocument'] = columns['intitule']
     fields = {'title': 'intituledudocument', 'doc_type': 'type', 'process_code': 'processus',
               'indice': 'indice', 'writer': 'redacteur', 'verifier': 'verificateur', 'approver': 'approbateur',
               'status': 'statut', 'classification': 'classification', 'location': 'emplacementgedlien'}
@@ -256,6 +258,11 @@ def _history(book):
         return []
     rows = _rows(cells)
     header, columns = _header(rows, {'reference', 'indice', 'datedeffet'})
+    if 'intituleauto' not in columns:
+        for alias in ('intitule', 'intituledudocument'):
+            if alias in columns:
+                columns['intituleauto'] = columns[alias]
+                break
     fields = {'reference': 'reference', 'title': 'intituleauto', 'indice': 'indice',
               'nature': 'naturedelamodification', 'reason': 'motif', 'writer': 'redacteur', 'verifier': 'verificateur', 'approver': 'approbateur'}
     result = []

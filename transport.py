@@ -92,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Error('Paramètres de consultation invalides.')
             archived=query.get('archived')==['1']
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure']}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure','register_mapping']}
             elif path=='/modeling' and method=='GET':
                 result=s.modeling.spaces(token)
             elif (m:=re.fullmatch(r'/processes/(\d+)/diagrams',path)) and method=='GET':
@@ -153,6 +153,9 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.register.snapshot(token,int(m[1]))
             elif (m:=re.fullmatch(r'/processes/(\d+)/quality/structure',path)) and method=='POST':
                 result=s.register.save_layout(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/import-auto',path)) and method=='POST':
+                from register_import import apply_import
+                result=apply_import(s.register,token,int(m[1]),data)
             elif (m:=re.fullmatch(r'/processes/(\d+)/quality/workbook',path)) and method=='POST':
                 result=s.register.import_workbook(token,int(m[1]),data)
             elif (m:=re.fullmatch(r'/processes/(\d+)/quality/sheets/([A-Za-z0-9_-]+)/rows(?:/([A-Za-z0-9_-]+))?',path)) and method=='POST':

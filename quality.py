@@ -360,13 +360,14 @@ class QualityStore:
                   (kind, process, n))
 
     def _history(self, c, pid, did, data, actor_id, actor_name, old=None):
-        c.execute('''INSERT INTO quality_history(pid,document_id,reference,old_reference,indice,effect_date,
+        cursor = c.execute('''INSERT INTO quality_history(pid,document_id,reference,old_reference,indice,effect_date,
                       nature,reason,writer,verifier,approver,actor_id,actor_name,created_at,old_snapshot,title)
                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                   (pid, did, data['reference'], data.get('old_reference', ''), data['indice'], data['effect_date'],
                    data['nature'], data['reason'], data['writer'], data.get('verifier', ''), data['approver'], actor_id, actor_name,
                    data.get('created_at') or stamp(), json.dumps(old or {}, ensure_ascii=False),
                    data.get('title', old.get('title', '') if old else '')))
+        return cursor.lastrowid
 
     def snapshot(self, token, pid):
         """Lecture seule. stats : total, by_status, overdue, due_soon, in_force, obsolete.
@@ -406,7 +407,7 @@ class QualityStore:
                     numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
                                         reference=_reference(kind['code'], process['code'], n)))
             return {'process': p, 'can_edit': not bool(p['archived']), 'can_manage': bool(manager),
-                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure'], 'history': history, 'settings': settings, 'next_numbers': numbers,
+                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping'], 'history': history, 'settings': settings, 'next_numbers': numbers,
                     'stats': {'total': len(docs), 'by_status': by_status,
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
                               'due_soon': sum(d['review_alert'] == '< 3 mois' for d in docs),
@@ -534,67 +535,105 @@ class QualityStore:
         with self.store.connect() as c:
             c.execute('BEGIN IMMEDIATE')
             u, _, _ = self._access(c, token, pid, write=True, manage=True)
-            data = _object(data)
+            return self._import_register(c, u, pid, data)
+
+    def _import_register(self, c, u, pid, data, append=False):
+        """Partage la transaction de l’import adaptatif ; aucune écriture partielle."""
+        data = _object(data)
+        if not append:
             for table in ('quality_documents', 'quality_history', 'quality_references'):
                 if c.execute(f'SELECT 1 FROM {table} WHERE pid=? LIMIT 1', (pid,)).fetchone():
                     raise Error('L’import exige un registre documentaire vide et ne remplace aucune donnée.', 409)
-            settings = _settings(data.get('settings'))
-            docs_raw, history_raw = data.get('documents'), data.get('history')
-            if type(docs_raw) is not list or type(history_raw) is not list or len(docs_raw) > MAX_ROWS or len(history_raw) > MAX_ROWS:
-                raise Error('L’import est limité à 5000 fiches et 5000 lignes historiques.')
-            docs, history, seen, numbers = [], [], set(), set()
-            types = {r['code'] for r in settings['catalogs']['types']}
-            processes = {r['code'] for r in settings['catalogs']['processes']}
-            for raw in docs_raw:
-                raw = _object(raw, 'fiches importées')
-                values = self._metadata(raw, settings)
-                n = _integer(raw.get('number'), 'number')
-                ref = raw.get('reference', _reference(values['doc_type'], values['process_code'], n))
-                ref, kind, process, parsed = _parse_reference(ref)
-                if (kind, process, parsed) != (values['doc_type'], values['process_code'], n):
-                    raise Error('La référence importée ne correspond pas au type, au processus et au numéro.')
-                if ref in seen or (kind, process, n) in numbers:
-                    raise Error('Référence ou numéro dupliqué dans les fiches importées.', 409)
-                seen.add(ref)
-                numbers.add((kind, process, n))
-                self._render(values, settings)
-                docs.append({**values, 'number': n, 'reference': ref})
-            for raw in history_raw:
-                raw = _object(raw, 'lignes historiques')
-                row = {key: _string(raw.get(key, ''), key) for key in ('title', 'indice', 'nature', 'reason', 'writer', 'verifier', 'approver', 'actor_name')}
-                row['effect_date'] = _date(raw.get('effect_date', ''))
-                row['reference'] = _parse_reference(raw.get('reference'))[0]
-                row['old_reference'] = _string(raw.get('old_reference', ''), 'reference')
-                for ref in (row['reference'], row['old_reference']):
-                    if ref:
-                        _, kind, process, _ = _parse_reference(ref)
-                        if kind not in types or process not in processes:
-                            raise Error('Un code de l’historique est absent des catalogues importés.')
-                if row['reason'] and row['reason'] not in settings['catalogs']['reasons']:
-                    raise Error('Un motif de l’historique est absent du catalogue importé.')
-                history.append(row)
-            # Les écritures suivantes restent dans la même transaction : tout conflit annule l’import.
-            self._save_settings(c, pid, settings)
-            links, now = {}, stamp()
-            for doc in docs:
-                try:
-                    did = c.execute('''INSERT INTO quality_documents(pid,reference,number,doc_type,process_code,title,indice,
-                                      effect_date,writer,verifier,approver,status,classification,location,created_by,created_at,updated_at)
-                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-                                    (pid, doc['reference'], doc['number'], *(doc[k] for k in FIELDS), u['id'], now, now)).lastrowid
-                except sqlite3.IntegrityError:
-                    raise Error('Une référence importée est déjà utilisée dans l’entreprise.', 409)
-                self._reserve(c, pid, doc['reference'], did)
-                links[doc['reference']] = did
-            for row in history:
-                # Date de saisie de l'import, distincte de la date d'effet source.
-                row['created_at'] = now
-                did = links.get(row['reference']) or links.get(row['old_reference'])
-                self._reserve(c, pid, row['reference'], did)
-                if row['old_reference']:
-                    self._reserve(c, pid, row['old_reference'], did)
-                    if did:
-                        links[row['old_reference']] = did
-                self._history(c, pid, did, row, u['id'], 'Import Excel · ' + u['name'])
-            self.store.audit(c, u['id'], pid, f'Import du registre documentaire : {len(docs)} fiches, {len(history)} lignes historiques')
-            return {'ok': True, 'documents_imported': len(docs), 'history_imported': len(history)}
+        settings = _settings(data.get('settings'))
+        if append and (c.execute('SELECT 1 FROM quality_settings WHERE pid=?', (pid,)).fetchone() or
+                       c.execute('SELECT 1 FROM quality_documents WHERE pid=?', (pid,)).fetchone()):
+            current = self._get_settings(c, pid)
+            for key in ('types', 'processes'):
+                codes = {r['code'] for r in current['catalogs'][key]}
+                current['catalogs'][key] += [r for r in settings['catalogs'][key] if r['code'] not in codes]
+            for key in ('statuses', 'classifications', 'reasons', 'people'):
+                current['catalogs'][key] = list(dict.fromkeys(current['catalogs'][key] + settings['catalogs'][key]))
+            for key, value in settings['cover'].items():
+                if not current['cover'].get(key): current['cover'][key] = value
+            settings = _settings(current)
+        docs_raw, history_raw = data.get('documents'), data.get('history')
+        if type(docs_raw) is not list or type(history_raw) is not list or len(docs_raw) > MAX_ROWS or len(history_raw) > MAX_ROWS:
+            raise Error('L’import est limité à 5000 fiches et 5000 lignes historiques.')
+        docs, history, seen, numbers = [], [], set(), set()
+        types = {r['code'] for r in settings['catalogs']['types']}
+        processes = {r['code'] for r in settings['catalogs']['processes']}
+        for raw in docs_raw:
+            raw = _object(raw, 'fiches importées')
+            values = self._metadata(raw, settings)
+            n = _integer(raw.get('number'), 'number')
+            ref = raw.get('reference', _reference(values['doc_type'], values['process_code'], n))
+            ref, kind, process, parsed = _parse_reference(ref)
+            if (kind, process, parsed) != (values['doc_type'], values['process_code'], n):
+                raise Error('La référence importée ne correspond pas au type, au processus et au numéro.')
+            if ref in seen or (kind, process, n) in numbers:
+                raise Error('Référence ou numéro dupliqué dans les fiches importées.', 409)
+            seen.add(ref)
+            numbers.add((kind, process, n))
+            self._render(values, settings)
+            docs.append({**values, 'number': n, 'reference': ref})
+        for raw in history_raw:
+            raw = _object(raw, 'lignes historiques')
+            row = {key: _string(raw.get(key, ''), key) for key in ('title', 'indice', 'nature', 'reason', 'writer', 'verifier', 'approver', 'actor_name')}
+            row['effect_date'] = _date(raw.get('effect_date', ''))
+            row['reference'] = _parse_reference(raw.get('reference'))[0]
+            row['old_reference'] = _string(raw.get('old_reference', ''), 'reference')
+            for ref in (row['reference'], row['old_reference']):
+                if ref:
+                    _, kind, process, _ = _parse_reference(ref)
+                    if kind not in types or process not in processes:
+                        raise Error('Un code de l’historique est absent des catalogues importés.')
+            if row['reason'] and row['reason'] not in settings['catalogs']['reasons']:
+                raise Error('Un motif de l’historique est absent du catalogue importé.')
+            history.append(row)
+        # Les écritures suivantes restent dans la même transaction : tout conflit annule l’import.
+        self._save_settings(c, pid, settings)
+        links = {r['reference']: r['id'] for r in c.execute('SELECT id,reference FROM quality_documents WHERE pid=?', (pid,))}
+        now = stamp()
+        imported, kept = 0, 0
+        for doc in docs:
+            if append and doc['reference'] in links:
+                kept += 1
+                continue
+            try:
+                did = c.execute('''INSERT INTO quality_documents(pid,reference,number,doc_type,process_code,title,indice,
+                                  effect_date,writer,verifier,approver,status,classification,location,created_by,created_at,updated_at)
+                                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                                (pid, doc['reference'], doc['number'], *(doc[k] for k in FIELDS), u['id'], now, now)).lastrowid
+            except sqlite3.IntegrityError:
+                raise Error('Une référence importée est déjà utilisée dans l’entreprise.', 409)
+            self._reserve(c, pid, doc['reference'], did)
+            links[doc['reference']] = did
+            imported += 1
+        history_fields = ('reference', 'old_reference', 'title', 'indice', 'effect_date', 'nature', 'reason', 'writer', 'verifier', 'approver')
+        previous = {}
+        if append:
+            for row in c.execute('SELECT * FROM quality_history WHERE pid=? ORDER BY id', (pid,)):
+                previous.setdefault(tuple(row[k] for k in history_fields), []).append(row['id'])
+        history_links, history_added, occurrences = [], 0, {}
+        for row in history:
+            fingerprint = tuple(row.get(k, '') for k in history_fields)
+            index=occurrences.get(fingerprint,0); occurrences[fingerprint]=index+1
+            if append and index<len(previous.get(fingerprint,[])):
+                history_links.append(previous[fingerprint][index])
+                continue
+            # Date de saisie de l'import, distincte de la date d'effet source.
+            row['created_at'] = now
+            did = links.get(row['reference']) or links.get(row['old_reference'])
+            self._reserve(c, pid, row['reference'], did)
+            if row['old_reference']:
+                self._reserve(c, pid, row['old_reference'], did)
+                if did:
+                    links[row['old_reference']] = did
+            hid = self._history(c, pid, did, row, u['id'], 'Import Excel · ' + u['name'])
+            history_links.append(hid); history_added += 1
+        self.store.audit(c, u['id'], pid, f'Import du registre documentaire : {imported} fiches, {history_added} lignes historiques, {kept} fiches existantes conservées')
+        result = {'ok': True, 'documents_imported': imported, 'history_imported': history_added}
+        if append:
+            result.update(documents_kept=kept, document_ids=links, history_ids=history_links,
+                          history_kept=len(history)-history_added)
+        return result

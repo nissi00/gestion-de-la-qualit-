@@ -104,7 +104,43 @@ class BusinessTests(unittest.TestCase):
         self.error(428,lambda:self.s.detail(token,pid))
         self.s.change_password(token,dict(old_password=payload['password'],password='Mot-de-passe-personnel-2026'))
         self.assertTrue(self.s.detail(token,pid)['manager'])
-        self.error(403,lambda:self.s.create_process(self.alice,{}));self.error(403,lambda:self.s.admin(self.alice))
+        self.error(400,lambda:self.s.create_process(self.alice,{}));self.error(403,lambda:self.s.admin(self.alice))
+
+    def test_new_user_creates_own_space_without_admin_or_other_space_access(self):
+        password='Provisoire-test-2026'
+        uid=self.s.create_user(self.admin,dict(username='nouveau',name='Nouveau',email='nouveau@example.invalid',password=password))['id']
+        token=self.s.login(dict(username='nouveau',password=password))['token']
+        payload=dict(title='Mon projet',kind='Projet',description='Description publique')
+        self.error(428,lambda:self.s.create_process(token,payload))
+        self.s.change_password(token,dict(old_password=password,password='Personnel-test-2026'))
+        self.error(403,lambda:self.s.directory(token))
+        self.error(401,lambda:self.s.create_process('',payload))
+        self.error(403,lambda:self.s.create_process(token,dict(payload,owner_id=2)))
+        pid=self.s.create_process(token,payload)['id']
+        detail=self.s.detail(token,pid)
+        self.assertEqual(detail['process']['owner_id'],uid);self.assertTrue(detail['manager'])
+        self.assertEqual([m['id'] for m in detail['members']],[uid])
+        self.error(403,lambda:self.s.detail(token,1));self.error(403,lambda:self.s.admin(token))
+        self.error(403,lambda:self.s.detail(self.alice,pid))
+        self.assertFalse(self.s.login(dict(username='nouveau',password='Personnel-test-2026'))['user']['admin'])
+        cards=self.s.cards(token=token)
+        self.assertTrue(next(c for c in cards if c['id']==pid)['can_manage'])
+        self.assertFalse(next(c for c in cards if c['id']==1)['can_manage'])
+        self.assertTrue(all('can_manage' not in c for c in self.s.cards()))
+
+    def test_subspace_creation_requires_parent_management_without_team_inheritance(self):
+        payload=dict(title='Sous-espace',kind='Sous-processus',description='Description publique')
+        # Bruno est collaborateur du parent 1 et coordinateur du sous-espace 3.
+        self.error(403,lambda:self.s.create_process(self.bruno,dict(payload,parent_id=1)))
+        self.error(403,lambda:self.s.create_process(self.claire,dict(payload,parent_id=1)))
+        self.error(400,lambda:self.s.create_process(self.bruno,payload))
+        pid=self.s.create_process(self.bruno,dict(payload,parent_id=3))['id']
+        detail=self.s.detail(self.bruno,pid)
+        self.assertEqual(detail['process']['owner_id'],3)
+        self.assertEqual([m['id'] for m in detail['members']],[3])
+        self.error(403,lambda:self.s.detail(self.alice,pid))
+        self.s.archive_process(self.admin,3,dict(archived=True))
+        self.error(409,lambda:self.s.create_process(self.bruno,dict(payload,parent_id=3)))
 
     def test_reminder_dedup_and_closed_tasks(self):
         self.assertGreater(self.s.reminders(self.admin)['count'],0);self.assertEqual(self.s.reminders(self.admin)['count'],0)

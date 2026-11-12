@@ -25,7 +25,7 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','space_creation'} if demo else set()
         self.quality_panel=None
         self.modeling_panel=None
         self.admin_space_filter=None
@@ -226,7 +226,7 @@ class MainWindow(QMainWindow):
         self.refresh_mail_status()
         cards=self.api.request('/cards');state=self.enter_view(('home',));self.cards=cards
         layout=self.page();controls=[button('Actualiser',self.action(self.home))]
-        if self.api.user and self.api.user['admin']:controls.append(button('+ Créer un espace',self.action(self.new_process),True))
+        if self.api.user and (self.api.user['admin'] or 'space_creation' in self.server_features):controls.append(button('+ Créer un espace',self.action(self.new_process),True))
         self.heading(layout,'Vue d’ensemble','Vos espaces de travail','Découvrez les projets et processus de l’entreprise. Les détails sont protégés par vos droits d’accès.',controls)
         home_cards=[c for c in self.cards if c['kind']!='Sous-processus']
         self.metrics(layout,[(len(home_cards),'espaces','Le catalogue de l’entreprise'),(sum(c['kind']=='Projet' for c in home_cards),'projets','Des objectifs et des échéances'),(sum(c['kind']!='Projet' for c in home_cards),'processus','Qualité et amélioration continue')])
@@ -353,6 +353,8 @@ class MainWindow(QMainWindow):
         tabs.addTab(team,f"Équipe ({len(detail['members'])})")
         subspaces=QWidget(); sub_layout=QVBoxLayout(subspaces);sub_layout.setContentsMargins(18,18,18,18)
         if p['parent_id']:sub_layout.addWidget(button('Ouvrir l’espace parent',self.action(self.open_process,p['parent_id'])),0,Qt.AlignLeft)
+        if detail['manager'] and (self.api.user['admin'] or 'space_creation' in self.server_features):
+            sub_layout.addWidget(button('+ Créer un sous-espace',self.action(self.new_process,p),True),0,Qt.AlignLeft)
         children=[c for c in self.cards if c['parent_id']==pid]
         self.subspace_scroll=QScrollArea();self.subspace_scroll.setWidgetResizable(True)
         self.subspace_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -571,15 +573,18 @@ class MainWindow(QMainWindow):
             except Error as e:form.report_error(e)
         form.save=save
 
-    def new_process(self):
-        self.process_form()
+    def new_process(self,parent_process=None):
+        if not self.authenticated():return
+        if not self.api.user['admin'] and 'space_creation' not in self.server_features:
+            raise Error('Mettez à jour le serveur pour permettre la création d’espaces par les utilisateurs.',409)
+        self.process_form(parent_process=parent_process)
 
     def edit_process(self):
         self.process_form(self.detail['process'])
 
-    def process_form(self,process=None):
+    def process_form(self,process=None,parent_process=None):
         from space_ui import SpaceForm
-        d=SpaceForm(self.api,process,'space_details' in self.server_features,self)
+        d=SpaceForm(self.api,process,'space_details' in self.server_features,self,parent_process=parent_process)
         if d.exec()==QDialog.Accepted:self.cards=self.api.request('/cards');self.tid=None;self.open_process(d.saved_id)
 
     def export_planning_pdf(self):

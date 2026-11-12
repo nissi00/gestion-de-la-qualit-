@@ -6,7 +6,7 @@ from space_fields import PROCESS_FAMILIES, PROJECT_TYPES, SPACE_KINDS, space_kin
 
 
 class SpaceForm(Form):
-    def __init__(self, api, process=None, supports_details=True, parent=None):
+    def __init__(self, api, process=None, supports_details=True, parent=None, parent_process=None):
         super().__init__('Modifier l’espace' if process else 'Créer un espace',
             'La description apparaît sur une carte visible par tous : utilisez un texte non confidentiel.', parent)
         self.api, self.process, self.supports_details = api, process, supports_details
@@ -28,13 +28,22 @@ class SpaceForm(Form):
         for family in PROCESS_FAMILIES: self.family.addItem(family, family)
         self.family.setCurrentIndex(max(0, self.family.findData((process or {}).get('process_family', ''))))
         self.owner = QComboBox()
-        for user in api.request('/users'):
+        current_user=getattr(api,'user',None)
+        personal_creation=bool(not process and current_user and not current_user['admin'])
+        users=[current_user] if personal_creation else api.request('/users')
+        for user in users:
             if user.get('active', 1): self.owner.addItem(user['name'], user['id'])
         if process: self.owner.setCurrentIndex(self.owner.findData(process['owner_id']))
+        elif current_user:self.owner.setCurrentIndex(self.owner.findData(current_user['id']))
+        self.owner.setEnabled(not personal_creation)
         self.parent_space = QComboBox(); self.parent_space.addItem('Aucun — espace autonome', None)
         for card in api.request('/cards'):
+            if current_user and not current_user['admin'] and not card.get('can_manage',True) and card['id']!=(process or {}).get('parent_id'):continue
             if not process or card['id'] != process['id']: self.parent_space.addItem(card['title'], card['id'])
         if process: self.parent_space.setCurrentIndex(max(0, self.parent_space.findData(process['parent_id'])))
+        elif parent_process:
+            self.kind.setCurrentIndex(self.kind.findData('Sous-processus'))
+            self.parent_space.setCurrentIndex(max(0,self.parent_space.findData(parent_process['id'])))
         for name, widget in [('Nom', self.title), ('Type', self.kind), ('Nature du projet', self.nature),
                 ('Numéro d’affaire *', self.case_number), ('Début du projet *', self.project_start),
                 ('Famille du processus', self.family), ('Description publique', self.desc),

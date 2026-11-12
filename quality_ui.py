@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout, QScrollArea,
     QTabWidget, QLineEdit, QTextEdit, QComboBox, QCheckBox, QSpinBox,
     QDialog, QDialogButtonBox, QMessageBox, QFileDialog, QTableWidgetItem,
-    QHeaderView, QAbstractItemView, QApplication, QTableWidget, QListWidget, QListWidgetItem,
+    QHeaderView, QAbstractItemView, QApplication, QTableWidget, QListWidget, QListWidgetItem, QMenu,
 )
 
 from core import Error
@@ -582,6 +582,8 @@ class QualityPanel(QWidget):
             controls.addWidget(widget)
         layout.addLayout(controls)
         self.documents_table = readonly_table(DOCUMENT_COLUMNS, 'quality_documents')
+        self.documents_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.documents_table.customContextMenuRequested.connect(self.document_context_menu)
         layout.addWidget(self.documents_table, 1)
         self.master_count = label('', 'subtitle')
         layout.addWidget(self.master_count)
@@ -745,6 +747,23 @@ class QualityPanel(QWidget):
             self.structure.decorate_history()
         restore_table(self.history_table, previous)
         self.history_count.setText(f'{len(rows)} révision(s) affichée(s)')
+
+    def document_context_menu(self, position):
+        index=self.documents_table.indexAt(position)
+        if not index.isValid() or not self.snapshot or not self.tabs.isEnabled():return
+        self.documents_table.setCurrentCell(index.row(),index.column())
+        document=self.selected_document()
+        if not document:return
+        menu=QMenu(self.documents_table)
+        action=menu.addAction('Copier le nom complet')
+        action.triggered.connect(lambda _checked=False,did=document['id']:self.copy_document_name(did))
+        menu.exec(self.documents_table.viewport().mapToGlobal(position))
+
+    def copy_document_name(self, document_id=None):
+        if not self.snapshot or not self.tabs.isEnabled():return
+        document=(self.selected_document() if document_id is None else
+                  next((d for d in self.snapshot.get('documents',[]) if d['id']==document_id),None))
+        if document:QApplication.clipboard().setText(document_name(document))
 
     def selected_document(self):
         row = self.documents_table.currentRow()

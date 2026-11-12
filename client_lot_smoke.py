@@ -15,10 +15,11 @@ def run_check(destination):
     from PySide6.QtPdf import QPdfDocument
     from PySide6.QtTest import QTest
     from shiboken6 import delete
-    from core import Store
+    from core import Store,Error
     from transport import Server,Client
     from ui import MainWindow
     from quality_ui import DocumentForm
+    from space_ui import SpaceForm
     from client_planning_pdf import snapshot,export_pdf,parse_options
     from version import APP_VERSION
     result=dict(ok=False,version=APP_VERSION)
@@ -76,7 +77,30 @@ def run_check(destination):
                 text=doc.getAllText(0).text();assert 'Opération client' in text and 'INTERNE_CONFIDENTIEL' not in text
                 assert 'S53' in text and 'S01' in text
                 doc.close();delete(doc)
-                result['client_pdf']=True;result['ok']=True
+                result['client_pdf']=True
+                panel=window.quality_panel
+                panel.copy_document_name(panel.snapshot['documents'][0]['id'])
+                assert app.clipboard().text()=='REG-STR-001_loi_de_france_A'
+                result['copy_name']=True
+                uid=api.request('/users',dict(username='nouveau',name='Nouveau',email='nouveau@example.invalid',password='Provisoire-2026'))['id']
+                user=Client(api.address);user.login('nouveau','Provisoire-2026')
+                user.user=store.change_password(user.token,dict(old_password='Provisoire-2026',password='Personnel-2026!'))['user']
+                own=SpaceForm(user,parent=window)
+                assert not own.owner.isEnabled() and own.owner.currentData()==uid
+                assert own.parent_space.count()==1
+                own.title.setText('Projet personnel fictif');own.desc.setPlainText('Donnée fictive');own.save()
+                assert own.result()==QDialog.Accepted,own.error.text()
+                parent=user.request('/processes/'+str(own.saved_id))['process']
+                assert parent['owner_id']==uid
+                child=SpaceForm(user,parent=window,parent_process=parent)
+                assert child.kind.currentData()=='Sous-processus' and child.parent_space.currentData()==parent['id']
+                child.title.setText('Sous-espace personnel fictif');child.desc.setPlainText('Donnée fictive');child.save()
+                assert child.result()==QDialog.Accepted,child.error.text()
+                try:user.request('/admin')
+                except Error as error:assert error.status==403
+                else:raise AssertionError('Accès administrateur attribué à tort.')
+                own.deleteLater();child.deleteLater()
+                result['user_creation']=True;result['ok']=True
             finally:
                 if window is not None:window.close();window.deleteLater()
                 QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete);app.processEvents()

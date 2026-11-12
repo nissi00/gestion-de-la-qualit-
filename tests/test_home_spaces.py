@@ -12,8 +12,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from core import Store,Error
 from transport import Client,Server
 try:
-    from PySide6.QtCore import Qt,QEvent,QCoreApplication
-    from PySide6.QtWidgets import QApplication,QCheckBox,QLabel
+    from PySide6.QtCore import Qt,QEvent,QCoreApplication,QTimer
+    from PySide6.QtWidgets import QApplication,QCheckBox,QLabel,QPushButton,QDialog
     from ui import MainWindow
     from space_ui import SpaceForm
     QT=True
@@ -156,6 +156,54 @@ class HomeSpacesTests(unittest.TestCase):
         self.window.administration()
         self.assertIn('Processus',[self.window.admin_space_table.item(i,1).text() for i in range(4)])
         form.deleteLater()
+
+    def test_first_space_creation_by_non_admin_and_child_from_subspaces_tab(self):
+        uid=self.store.create_user(self.api.token,dict(username='nouveau',name='Nouveau',email='nouveau@example.invalid',password='Provisoire-2026'))['id']
+        w=self.window;w.logout();self.api.login('nouveau','Provisoire-2026')
+        self.api.user=self.store.change_password(self.api.token,dict(old_password='Provisoire-2026',password='Personnel-2026!'))['user']
+        w.session();w.home();self.events()
+        create=next(b for b in w.findChildren(QPushButton) if b.text()=='+ Créer un espace')
+        errors=[]
+        def fill(parent_id=None):
+            form=self.app.activeModalWidget()
+            try:
+                self.assertIsInstance(form,SpaceForm)
+                self.assertEqual(form.owner.currentData(),uid);self.assertFalse(form.owner.isEnabled())
+                if parent_id is None:
+                    self.assertEqual(form.parent_space.count(),1)
+                else:
+                    self.assertEqual(form.parent_space.currentData(),parent_id)
+                    self.assertEqual(form.kind.currentData(),'Sous-processus')
+                form.title.setText('Mon espace' if parent_id is None else 'Mon sous-espace')
+                form.desc.setPlainText('Description publique');form.save()
+                self.assertEqual(form.result(),QDialog.Accepted,form.error.text())
+            except Exception as error:errors.append(error)
+            finally:
+                if form and form.result()!=QDialog.Accepted:QDialog.reject(form)
+        QTimer.singleShot(0,fill);create.click();self.events()
+        if errors:raise errors[0]
+        pid=w.pid;self.assertEqual(w.detail['process']['owner_id'],uid)
+        self.assertFalse(w.nav_admin.isVisible());w._tabs.setCurrentIndex(2)
+        child=next(b for b in w.findChildren(QPushButton) if b.text()=='+ Créer un sous-espace')
+        QTimer.singleShot(0,lambda:fill(pid));child.click();self.events()
+        if errors:raise errors[0]
+        self.assertEqual(w.detail['process']['parent_id'],pid)
+        self.assertEqual(w.detail['process']['owner_id'],uid)
+        self.assertEqual([m['id'] for m in w.detail['members']],[uid])
+
+    def test_non_admin_creation_stays_unavailable_with_previous_server(self):
+        self.window.logout();self.api.login('bruno','Demo-2026!');self.window.session()
+        original=self.api.request
+        def old_server(path,data=None):
+            response=original(path,data)
+            if path=='/health':response['features']=[f for f in response['features'] if f!='space_creation']
+            return response
+        self.window.demo=False
+        with patch.object(self.api,'request',side_effect=old_server):
+            self.window.home();self.events()
+            self.assertFalse(any(b.text()=='+ Créer un espace' for b in self.window.findChildren(QPushButton)))
+            with self.assertRaises(Error) as cm:self.window.new_process()
+            self.assertEqual(cm.exception.status,409)
 
     def test_previous_server_keeps_home_usable_with_family_filter_disabled(self):
         original=self.api.request

@@ -10,7 +10,9 @@ Application de bureau interne de gestion de projets et de processus qualité pou
 - Coordinateur et collaborateurs autorisés par espace ; connexion à l'ouverture des détails.
 - Session conservée jusqu'à la fermeture complète de l'application ou la déconnexion, avec une limite technique de 12 heures.
 - Planning Gantt natif avec tâches, responsables, dates, statuts, avancement et dépendances fin-début.
-- Export PDF vectoriel du Gantt, A4 paysage, selon les filtres appliqués, avec pagination et logo configurable dans l’administration.
+- Export PDF client A4 paysage, tableau par mois/semaines, pagination, logo et repères facultatifs de vacances/livraison ; le Gantt interne conserve son affichage.
+- Onglets Équipe et Sous-espaces séparés ; cartes des enfants directs sur une grille adaptative de cinq colonnes au maximum.
+- Nom documentaire calculé à partir de la référence, du nom saisi et de l'indice ; formulaire documentaire obligatoire. Voir le [guide du lot](LOT_DOCUMENTS_PDF.md).
 - Formulaire d’espace dynamique : projets internes ou clients (numéro d’affaire et date de début obligatoires), familles Management/Réalisation/Support pour processus et sous-processus.
 - Registre documentaire qualité par espace : Liste Maître, révisions et historique, complétés par des [feuilles adaptables](REGISTRE_ADAPTABLE.md), un import Excel qui conserve le mappage du modèle et ajoute ses différences, les listes de choix et l’édition directe des cellules, sans dépôt des fichiers Word/PDF.
 - Calendrier borné et vues Jour/Semaine/Mois, défilement avec noms et dates fixes, navigation Retour conservant la vue.

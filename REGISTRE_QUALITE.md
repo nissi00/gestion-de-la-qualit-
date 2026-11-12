@@ -1,5 +1,7 @@
 # Registre documentaire qualité
 
+La Liste Maître affiche désormais **Nom**, composé automatiquement de la référence, du nom simple et de l'indice. Le formulaire documentaire présente **Nom** et exige ses champs de métadonnées. Les fichiers partagés ne sont pas renommés et les anciens imports restent compatibles. Voir [Noms, sous-espaces et PDF client](LOT_DOCUMENTS_PDF.md).
+
 Le registre comprend des feuilles libres configurables, en complément du modèle documentaire décrit ici. L’import compare le classeur au modèle, alimente les rubriques reconnues et ajoute les compléments. Voir [Registre adaptable](REGISTRE_ADAPTABLE.md) pour ce fonctionnement et ses limites. Les fiches documentaires existantes, leurs références et les associations au planning sont conservées.
 
 Ouvrir un espace protégé, puis l'onglet **Registre qualité**. Les tableaux sont propres à cet espace ; les utilisateurs extérieurs à l'espace ne peuvent pas consulter son registre. Les références et numéros déjà utilisés restent réservés à l'échelle de l'entreprise.

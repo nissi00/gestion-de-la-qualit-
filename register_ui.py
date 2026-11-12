@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QWidget, QDialog, QVBoxLayout, QHBoxLayout, QTabW
     QScrollArea, QHeaderView, QSpinBox, QTextEdit, QTabBar)
 
 from core import Error
+from document_naming import document_name
 from widgets import label, button
 from register_structure import identifier, cell_value, default_layout, MAX_SHEETS, MAX_COLUMNS
 
@@ -377,7 +378,8 @@ class StructureController:
         if not self.state: return
         for sid, widget in (('native-master', self.panel.documents_table), ('native-history', self.panel.history_table)):
             sheet = next(s for s in self.state['layout']['sheets'] if s['id'] == sid)
-            widget.setColumnCount(len(sheet['columns'])); widget.setHorizontalHeaderLabels([c['label'] for c in sheet['columns']])
+            labels=[('Nom' if sid=='native-master' and c['id']=='title' and c['label'] in ('Intitulé','Intitulé du document') else c['label']) for c in sheet['columns']]
+            widget.setColumnCount(len(sheet['columns'])); widget.setHorizontalHeaderLabels(labels)
 
     def decorate_master(self):
         if not self.state: return
@@ -404,6 +406,9 @@ class StructureController:
                 if item is None:
                     item = QTableWidgetItem(display(value, definition)); table.setItem(row, col, item)
                 elif not native: item.setText(display(value, definition))
+                if native and cid == 'title':
+                    item.setText(document_name(doc))
+                    item.setToolTip(document_name(doc)+'\nNom saisi : '+str(value))
                 can_edit = self.state['can_edit'] and (not native or cid in editable)
                 item.setFlags((item.flags() | Qt.ItemIsEditable) if can_edit else (item.flags() & ~Qt.ItemIsEditable))
                 if can_edit: item.setData(META, dict(sheet_id='native-master', row_id=did, column=definition, value=value, version=doc['version']))
@@ -537,12 +542,15 @@ class StructureController:
                 widget = getattr(form, col['id'], None)
                 if widget:
                     caption = form.form.labelForField(widget)
-                    if caption: caption.setText(col['label']+(' *' if col['id'] in ('title', 'doc_type', 'process_code') else ''))
+                    name='Nom' if col['id']=='title' and col['label'] in ('Intitulé','Intitulé du document') else col['label']
+                    if caption: caption.setText(name+' *')
             else:
-                widget = editor(col, extras.get(col['id'], '')); form.form.addRow(col['label'], widget)
+                widget = editor(col, extras.get(col['id'], '')); form.form.addRow(col['label']+' *', widget)
                 form.register_fields.append((col, widget))
 
     def form_payload(self, form, payload):
         if not self.state or not getattr(form, 'register_fields', None): return
         payload['layout_version'] = self.state['layout']['version']
         payload['register_values'] = {col['id']: input_value(widget, col) for col, widget in form.register_fields}
+        missing=[col['label'] for col,_ in form.register_fields if payload['register_values'][col['id']] in ('',None)]
+        if missing:raise Error('Champs obligatoires : '+', '.join(missing)+'.')

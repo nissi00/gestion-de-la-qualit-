@@ -12,12 +12,13 @@ from PySide6.QtWidgets import (
 
 from core import Error
 from quality import next_index
+from document_naming import document_name, DOCUMENT_REQUIRED
 from widgets import Form, label, button, table, panel
 
 
 STATUSES = ['En vigueur', 'En rédaction', 'En approbation', 'A réviser', 'Obsolète']
 DOCUMENT_COLUMNS = [
-    ('reference', 'Référence'), ('title', 'Intitulé'), ('doc_type', 'Type'),
+    ('reference', 'Référence'), ('display_name', 'Nom'), ('doc_type', 'Type'),
     ('process_code', 'Processus'), ('number', 'N°'), ('indice', 'Indice'),
     ('effect_date', "Date d’effet"), ('writer', 'Rédacteur'),
     ('verifier', 'Vérificateur'), ('approver', 'Approbateur'), ('status', 'Statut'),
@@ -260,7 +261,7 @@ class DocumentForm(QualityForm):
         self.indice = QLineEdit(text_value(current.get('indice', '')))
         self.indice.setEnabled(not bool(document))
         self.effect_date = QLineEdit(day(current.get('effect_date', '')))
-        self.effect_date.setPlaceholderText('jj/mm/aaaa, facultatif')
+        self.effect_date.setPlaceholderText('jj/mm/aaaa')
         people = catalogs.get('people', [])
         self.writer = combo(people, current.get('writer', ''), editable=True)
         self.verifier = combo(people, current.get('verifier', ''), editable=True)
@@ -271,10 +272,10 @@ class DocumentForm(QualityForm):
         self.location.setPlaceholderText(r'\\serveur\partage\dossier\document.docx')
         for caption, field in [
             ('Type *', self.doc_type), ('Processus *', self.process_code),
-            ('Intitulé *', self.title), ('Indice', self.indice),
-            ("Date d’effet", self.effect_date), ('Rédacteur', self.writer),
-            ('Vérificateur', self.verifier), ('Approbateur', self.approver), ('Statut', self.status),
-            ('Classification', self.classification), ('Emplacement GED / lien', self.location),
+            ('Nom *', self.title), ('Indice *', self.indice),
+            ("Date d’effet *", self.effect_date), ('Rédacteur *', self.writer),
+            ('Vérificateur *', self.verifier), ('Approbateur *', self.approver), ('Statut *', self.status),
+            ('Classification *', self.classification), ('Emplacement GED / lien *', self.location),
         ]:
             if field is not self.verifier or 'document_verifier' in owner.snapshot.get('features', []):
                 self.form.addRow(caption, field)
@@ -312,6 +313,7 @@ class DocumentForm(QualityForm):
             status=self.status.currentText(), classification=self.classification.currentText(),
             location=self.location.text().strip(),
         )
+        payload['indice'] = self.indice.text().strip()
         if 'document_verifier' in self.owner.snapshot.get('features', []):
             payload['verifier'] = self.verifier.currentText().strip()
         if self.task_links is not None:
@@ -324,16 +326,23 @@ class DocumentForm(QualityForm):
             except Error as error:
                 self.report_error(error)
                 return
-        if not payload['title'] or not payload['doc_type'] or not payload['process_code']:
-            self.error.setText('L’intitulé, le type et le processus sont obligatoires.')
+        missing = [caption for key, caption in DOCUMENT_REQUIRED.items()
+                   if (key != 'verifier' or 'document_verifier' in self.owner.snapshot.get('features', []))
+                   and not str(payload.get(key, '') or '').strip()]
+        if missing:
+            self.error.setText('Champs obligatoires : ' + ', '.join(missing) + '.')
             return
         try:
             payload['effect_date'] = iso_date(payload['effect_date'])
         except ValueError:
-            self.error.setText('Saisissez une date d’effet valide (jj/mm/aaaa), ou laissez ce champ vide.')
+            self.error.setText('Saisissez une date d’effet valide (jj/mm/aaaa).')
             return
+        if 'document_names' in self.owner.snapshot.get('features', []):
+            payload['name'] = payload['title']
+            payload['complete_document'] = True
         suffix = '/documents'
         if self.document:
+            payload.pop('indice', None)
             payload['version'] = self.document['version']
             suffix += '/' + str(self.document['id'])
             changed = any(payload[k] != self.document[k] for k in ('doc_type', 'process_code'))
@@ -704,11 +713,11 @@ class QualityPanel(QWidget):
         query = self.search.text().strip().casefold()
         process_code = self.process_filter.currentData()
         status = self.status_filter.currentData()
-        rows = [row for row in self.snapshot.get('documents', [])
+        rows = [dict(row, display_name=document_name(row)) for row in self.snapshot.get('documents', [])
                 if (not process_code or row.get('process_code') == process_code)
                 and (not status or row.get('status') == status)
                 and (self.obsolete.isChecked() or row.get('status') != 'Obsolète')
-                and (not query or query in ' '.join(text_value(row.get(k)) for k, _ in DOCUMENT_COLUMNS).casefold())]
+                and (not query or query in (document_name(row)+' '+' '.join(text_value(row.get(k)) for k, _ in DOCUMENT_COLUMNS)).casefold())]
         fill_table(self.documents_table, DOCUMENT_COLUMNS, rows)
         if hasattr(self, 'structure'):
             self.structure.decorate_master()

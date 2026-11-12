@@ -131,6 +131,9 @@ class QualityUITests(unittest.TestCase):
             form.doc_type.setCurrentIndex(form.doc_type.findData('PR'))
             form.process_code.setCurrentIndex(form.process_code.findData('ESS'))
             form.title.setText('Nouvelle procédure fictive')
+            form.indice.setText('A'); form.effect_date.setText('01/01/2026')
+            form.writer.setCurrentText('Rédacteur exemple'); form.approver.setCurrentText('Approbateur exemple')
+            form.classification.setCurrentText('Interne'); form.location.setText('GED/exemple')
             form.status.setCurrentText('En rédaction')
             form.buttons.button(QDialogButtonBox.Save).click()
         QTimer.singleShot(0, create)
@@ -193,7 +196,7 @@ class QualityUITests(unittest.TestCase):
         settings.save()
         self.assertEqual(self.writes()[-1][1]['cover']['effect_date'], '2027-06-30')
 
-    def test_invalid_french_date_is_readable_and_optional_date_can_be_empty(self):
+    def test_invalid_french_date_is_readable_and_document_date_is_required(self):
         form = DocumentForm(self.panel, self.api.snapshot['documents'][0])
         form.effect_date.setText('31/02/2026')
         form.save()
@@ -201,7 +204,8 @@ class QualityUITests(unittest.TestCase):
         self.assertIn('jj/mm/aaaa', form.error.text())
         form.effect_date.clear()
         form.save()
-        self.assertEqual(self.writes()[-1][1]['effect_date'], '')
+        self.assertEqual(self.writes(), [])
+        self.assertIn('Date d’effet', form.error.text())
 
     def test_dashboard_matrix_includes_empty_processes_totals_and_server_review_alerts(self):
         from quality import default_settings
@@ -509,7 +513,10 @@ class QualityServerUITests(unittest.TestCase):
             form.effect_date.setText('31/10/2026')
             form.status.setCurrentText('En rédaction')
             form.writer.setEditText('Rédacteur fictif')
+            form.verifier.setEditText('Vérificateur fictif')
             form.approver.setEditText('Approbateur fictif')
+            form.classification.setCurrentText('Interne')
+            form.location.setText(r'\\serveur\qualite\procedure.docx')
             form.save()
         self.submit_modal(registry.new_button.click, create)
         document = registry.selected_document()

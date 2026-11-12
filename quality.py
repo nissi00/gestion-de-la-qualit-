@@ -12,6 +12,7 @@ import sqlite3
 from datetime import date
 
 from core import Error, stamp
+from document_naming import document_name, DOCUMENT_REQUIRED
 
 
 STATUSES = ('En vigueur', 'En rédaction', 'En approbation', 'A réviser', 'Obsolète')
@@ -322,6 +323,8 @@ class QualityStore:
     @staticmethod
     def _render(doc, settings):
         result = dict(doc)
+        result['name'] = doc.get('title', '')
+        result['display_name'] = document_name(doc)
         result['review_date'], result['review_alert'] = '', ''
         if doc['status'] in ('En vigueur', 'A réviser') and doc['effect_date']:
             original = date.fromisoformat(doc['effect_date'])
@@ -407,7 +410,7 @@ class QualityStore:
                     numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
                                         reference=_reference(kind['code'], process['code'], n)))
             return {'process': p, 'can_edit': not bool(p['archived']), 'can_manage': bool(manager),
-                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping'], 'history': history, 'settings': settings, 'next_numbers': numbers,
+                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping','document_names'], 'history': history, 'settings': settings, 'next_numbers': numbers,
                     'stats': {'total': len(docs), 'by_status': by_status,
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
                               'due_soon': sum(d['review_alert'] == '< 3 mois' for d in docs),
@@ -418,9 +421,16 @@ class QualityStore:
             c.execute('BEGIN IMMEDIATE')
             u, _, _ = self._access(c, token, pid, write=True)
             data = _object(data)
+            if 'name' in data:
+                data = dict(data, title=data['name'])
             old = self._document(c, pid, did) if did is not None else None
             if old:
                 self._version(data, old)
+            if data.get('complete_document') is True:
+                missing = [caption for key, caption in DOCUMENT_REQUIRED.items()
+                           if not str(data.get(key, (old or {}).get(key, '')) or '').strip()]
+                if missing:
+                    raise Error('Champs obligatoires : ' + ', '.join(missing) + '.')
             settings = self._get_settings(c, pid)
             values = self._metadata(data, settings, old)
             if old and values['indice'] != old['indice']:

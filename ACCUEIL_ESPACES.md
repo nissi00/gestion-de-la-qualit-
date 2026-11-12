@@ -6,7 +6,7 @@ L’accueil en quatre colonnes a été livré en v0.2.35. Le lot suivant, basé 
 
 - Deux sections : **Projets** et **Processus**.
 - Quatre cartes par ligne dans chaque section, quel que soit le nombre de cartes. Des lignes s'ajoutent et la page défile verticalement. Une dernière ligne incomplète conserve les quatre emplacements.
-- Les sous-processus sont masqués sur l’accueil, sans être archivés ou supprimés. Ils restent accessibles depuis **Équipe et sous-espaces** de leur parent, et dans l’administration. Les compteurs de l’accueil comptent les projets et processus affichables, sans leurs sous-processus.
+- Les sous-processus sont masqués sur l’accueil, sans être archivés ou supprimés. Ils restent accessibles depuis l'onglet **Sous-espaces** de leur parent, séparé de **Équipe**, et dans l’administration. Les enfants directs y sont présentés en cartes adaptatives, cinq maximum par ligne. Les compteurs de l’accueil comptent les projets et processus affichables, sans leurs sous-processus.
 - Les cartes affichent le type, le titre, la famille pour les processus, le coordinateur et le bouton d'ouverture. Le titre complet et la description publique sont accessibles en infobulle. Les titres longs sont présentés sur deux lignes avec points de suspension.
 - Le libellé affiché **Processus qualité** devient **Processus**, y compris dans les formulaires et l'administration. Les trois types Projet, Processus et Sous-processus restent disponibles. Les anciennes valeurs techniques stockées restent inchangées, ce qui préserve les données et la compatibilité des anciens clients.
 

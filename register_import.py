@@ -20,7 +20,7 @@ SHEET_ALIASES = { _norm(sheet['name']): sheet['id'] for sheet in default_layout(
 SHEET_ALIASES[_norm("Données d'entre")] = 'native-inputs'
 FIELD_ALIASES = {sid: {_norm(label): field for field, label in columns}
                  for sid, columns in (('native-master', MASTER), ('native-history', HISTORY))}
-FIELD_ALIASES['native-master'].update(intituledudocument='title')
+FIELD_ALIASES['native-master'].update(intituledudocument='title', intitule='title', nomdudocument='title')
 FIELD_ALIASES['native-history'].update(intituleauto='title', intituledudocument='title')
 CANONICAL_SOURCES = {'native-inputs': set('BCDEFGIJLN'), 'native-cover': set('ABCDEFGHI'),
                      'native-revision': set('ABCD'), 'native-dashboard': set('ABCDEFGHIJKLMNOPQR'),

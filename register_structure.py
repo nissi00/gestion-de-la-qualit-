@@ -17,7 +17,7 @@ from core import Error, stamp
 MAX_SHEETS, MAX_COLUMNS, MAX_ROWS, MAX_CELLS = 64, 100, 5000, 150000
 TYPES = ('text', 'number', 'date', 'boolean', 'choice')
 ID = re.compile(r'[A-Za-z0-9_-]{1,80}\Z')
-MASTER = [('reference', 'Référence'), ('title', 'Intitulé'), ('doc_type', 'Type'),
+MASTER = [('reference', 'Référence'), ('title', 'Nom'), ('doc_type', 'Type'),
           ('process_code', 'Processus'), ('number', 'N°'), ('indice', 'Indice'),
           ('effect_date', 'Date d’effet'), ('writer', 'Rédacteur'),
           ('verifier', 'Vérificateur'), ('approver', 'Approbateur'), ('status', 'Statut'),

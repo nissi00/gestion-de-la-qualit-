@@ -92,6 +92,32 @@ class HomeSpacesTests(unittest.TestCase):
         w.type_filter.setCurrentText('Tous les types');self.assertEqual(w.family_filter.currentData(),'')
         w.search.setText('introuvable');self.assertFalse(w.card_widgets)
 
+    def test_subspaces_have_their_own_tab_responsive_cards_and_direct_navigation(self):
+        children=[self.create('Sous-processus',title='Sous-espace '+str(i),parent_id=1) for i in range(12)]
+        grandchild=self.create('Sous-processus',title='Niveau inférieur',parent_id=children[0])
+        w=self.window;w.home();w.open_process(1);self.events()
+        self.assertTrue(w._tabs.tabText(1).startswith('Équipe ('))
+        self.assertTrue(w._tabs.tabText(2).startswith('Sous-espaces ('))
+        w._tabs.setCurrentIndex(2)
+        for width,height in ((1536,960),(1120,700)):
+            w.resize(width,height);self.events()
+            panel=w.subspace_cards
+            self.assertEqual({card.property('space_id') for card in panel.cards},set(children))
+            self.assertNotIn(grandchild,{card.property('space_id') for card in panel.cards})
+            self.assertLessEqual(panel.columns,5)
+            if width==1536:self.assertEqual(panel.columns,5)
+            else:self.assertLess(panel.columns,5)
+            for card in panel.cards:
+                self.assertLessEqual(card.geometry().right(),panel.width())
+                self.assertGreaterEqual(card.width(),panel.MIN_CARD_WIDTH)
+            self.assertEqual(w.subspace_scroll.horizontalScrollBar().maximum(),0)
+            self.capture('sous-espaces-'+str(width))
+        w.subspace_cards.cards[0].open_button.click();self.events()
+        self.assertEqual(w.pid,children[0])
+        self.assertEqual([card.property('space_id') for card in w.subspace_cards.cards],[grandchild])
+        w.go_back();self.events()
+        self.assertEqual(w.pid,1);self.assertEqual(w._tabs.currentIndex(),2)
+
     def test_archive_filter_admin_open_read_only_restore_and_back(self):
         self.store.archive_process(self.api.token,4,{'archived':True})
         w=self.window;w.home();self.assertNotIn(4,w.card_widgets)

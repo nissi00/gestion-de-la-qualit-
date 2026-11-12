@@ -84,7 +84,9 @@ class RegisterUITests(unittest.TestCase):
         self.assertEqual(self.panel.structure.free_pages[sheet['id']].table.item(0, 0).text(), 'Après modification')
 
     def test_advanced_native_labels_form_extras_and_cell_edit_preserve_document(self):
-        doc = self.store.quality.save_document('test', 1, dict(doc_type='PR', process_code='SMQ', title='Avant'))
+        doc = self.store.quality.save_document('test', 1, dict(doc_type='PR', process_code='SMQ', title='Avant',
+            indice='A',effect_date='2026-01-01',writer='Rédacteur',verifier='Vérificateur',
+            approver='Approbateur',classification='Interne',location=r'\\serveur\qualite\procedure.docx'))
         layout = self.panel.structure.state['layout']; dialog = StructureDialog(self.panel.structure)
         dialog.existing.name.setText('Documents de notre site')
         dialog.existing.columns.item(1, 0).setText('Désignation locale')

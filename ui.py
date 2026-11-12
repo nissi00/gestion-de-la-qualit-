@@ -12,6 +12,7 @@ from widgets import STYLE,label,button,panel,table,Login,TaskForm,Form,PasswordF
 from calendar_view import CalendarPlanner,month_bounds
 from space_fields import space_caption,space_kind_label,PROCESS_FAMILIES
 from space_cards import SpaceCard
+from subspace_cards import SubspaceCards
 import modeling_web # Enregistre le schéma privé avant QApplication.
 
 
@@ -28,6 +29,7 @@ class MainWindow(QMainWindow):
         self.quality_panel=None
         self.modeling_panel=None
         self.admin_space_filter=None
+        self.client_export_options={}
         self.temp=tempfile.TemporaryDirectory(prefix='tech-process-')
         self.setWindowTitle('Tech Process — Tech Systèmes');self.setMinimumSize(1120,700);self.resize(1536,960);self.setStyleSheet(STYLE)
         body=QWidget();base=QHBoxLayout(body);base.setContentsMargins(0,0,0,0);base.setSpacing(0);self.setCentralWidget(body)
@@ -123,6 +125,7 @@ class MainWindow(QMainWindow):
         elif error.status==428:self.change_password(required=True)
 
     def reset_navigation(self):
+        self.client_export_options.clear()
         self._view=None;self._history.clear();self._states.clear();self._process_archives.clear();self._tabs=None
         self.detail,self.pid,self.tid=None,None,None
         self.back_button.setEnabled(False)
@@ -347,9 +350,16 @@ class MainWindow(QMainWindow):
         tr.addWidget(label((caption+'\n' if caption else '')+'Les droits sont propres à cet espace, y compris pour ses sous-processus.','subtitle',True),1)
         if detail['manager']:tr.addWidget(button('Gérer les membres',self.action(self.manage_members),True))
         tl.addLayout(tr);tl.addWidget(table(['Nom','Adresse mail','Rôle dans cet espace'],[(m['name'],m['email'],'Coordinateur' if m['id']==p['owner_id'] else 'Collaborateur') for m in detail['members']]),1)
-        if p['parent_id']:tl.addWidget(button('Ouvrir l’espace parent',self.action(self.open_process,p['parent_id'])))
-        for child in [c for c in self.cards if c['parent_id']==pid]:tl.addWidget(button('Sous-espace · '+child['title']+' →',self.action(self.open_process,child['id'])))
-        tabs.addTab(team,f"Équipe et sous-espaces ({len(detail['members'])})")
+        tabs.addTab(team,f"Équipe ({len(detail['members'])})")
+        subspaces=QWidget(); sub_layout=QVBoxLayout(subspaces);sub_layout.setContentsMargins(18,18,18,18)
+        if p['parent_id']:sub_layout.addWidget(button('Ouvrir l’espace parent',self.action(self.open_process,p['parent_id'])),0,Qt.AlignLeft)
+        children=[c for c in self.cards if c['parent_id']==pid]
+        self.subspace_scroll=QScrollArea();self.subspace_scroll.setWidgetResizable(True)
+        self.subspace_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.subspace_cards=SubspaceCards(children,lambda child_id:self.action(self.open_process,child_id)())
+        self.subspace_scroll.setWidget(self.subspace_cards);sub_layout.addWidget(self.subspace_scroll,1)
+        if not children:sub_layout.insertWidget(0,label('Aucun sous-espace dans cet espace.','subtitle'))
+        tabs.addTab(subspaces,f'Sous-espaces ({len(children)})')
         tabs.addTab(table(['Date','Auteur','Action'],[(moment(a['created']),a['author'],a['action']) for a in detail['audit']]),'Historique')
         if 'quality_registry' in self.server_features:
             from quality_ui import QualityPanel
@@ -573,11 +583,17 @@ class MainWindow(QMainWindow):
         if d.exec()==QDialog.Accepted:self.cards=self.api.request('/cards');self.tid=None;self.open_process(d.saved_id)
 
     def export_planning_pdf(self):
-        from planning_pdf import snapshot,export_pdf,page_plan
+        from client_planning_pdf import snapshot,export_pdf,page_plan
+        from client_export_ui import ClientExportForm
+        if not self.authenticated():return
+        self.api.request(f'/processes/{self.pid}')
+        dialog=ClientExportForm(self.gantt.start,self.gantt.end,self,self.client_export_options.get(self.pid))
+        if dialog.exec()!=QDialog.Accepted:return
+        self.client_export_options[self.pid]=dialog.values
         # Capturer la plage réellement appliquée et toutes les lignes filtrées,
         # indépendamment des barres de défilement et des dates saisies sans appliquer.
         data=snapshot(self.detail['process'],self.gantt.tasks,self.gantt.start,self.gantt.end,
-                      self.gantt.mode_box.currentText(),today=self.gantt.view.today)
+                      self.gantt.mode_box.currentText(),today=self.gantt.view.today,options=dialog.options)
         periods,groups,_=page_plan(data)
         pages=len(periods)*len(groups)
         if pages>20 and QMessageBox.question(self,'Export du planning',

@@ -37,8 +37,13 @@ def main():
     p.add_argument('--check-installation', type=Path, help='Contrôle interne sans ouverture de données')
     p.add_argument('--check-modeling', type=Path, help='Contrôle de conception sur données fictives temporaires uniquement')
     p.add_argument('--check-register', type=Path, help='Contrôle du registre adaptable sur données fictives temporaires uniquement')
+    p.add_argument('--check-client-lot', type=Path, help='Contrôle des noms, cartes et PDF sur données fictives temporaires uniquement')
     p.add_argument('--version', action='version', version=APP_VERSION)
     args=p.parse_args()
+    if args.check_client_lot:
+        from client_lot_smoke import run_check
+        result=run_check(args.check_client_lot)
+        return 0 if result['ok'] else 1
     if args.check_register:
         from register_smoke import run_check
         result=run_check(args.check_register)
@@ -50,7 +55,7 @@ def main():
     if args.check_installation:
         try:
             import PySide6.QtWidgets
-            import ui, widgets, quality, quality_excel, quality_ui, register_structure, register_excel, register_import, register_ui, space_ui, branding_ui, planning_pdf, shared_files, document_maintenance, modeling, modeling_web, modeling_ui
+            import ui, widgets, quality, document_naming, quality_excel, quality_ui, register_structure, register_excel, register_import, register_ui, space_ui, subspace_cards, branding_ui, planning_pdf, client_planning_pdf, client_export_ui, shared_files, document_maintenance, modeling, modeling_web, modeling_ui
             result = {'ok': True, 'version': APP_VERSION, 'data_schema': DATA_SCHEMA}
             code = 0
         except Exception as exc:

@@ -56,6 +56,9 @@ class LinkUITests(LinkFixture):
         registry=w.quality_panel;registry.select_document(doc['id']);w._tabs.setCurrentWidget(registry)
         def edit(form):
             self.assertIsInstance(form,DocumentForm)
+            form.indice.setText('A');form.effect_date.setText('01/01/2026')
+            form.writer.setCurrentText('Rédacteur');form.approver.setCurrentText('Approbateur')
+            form.classification.setCurrentText('Interne')
             self.assertEqual(checked_ids(form.task_links),[2])
             for i in range(form.task_links.count()):
                 if form.task_links.item(i).data(Qt.UserRole)==3:form.task_links.item(i).setCheckState(Qt.Checked)

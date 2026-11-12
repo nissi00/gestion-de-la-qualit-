@@ -123,7 +123,8 @@ class ManagementUITests(unittest.TestCase):
         w.gantt.view.horizontalScrollBar().setValue(100)
         before=w.gantt.get_state();output=Path(self.tmp.name)/'planning.pdf'
         with patch('ui.QFileDialog.getSaveFileName',return_value=(str(output),'Document PDF (*.pdf)')), \
-                patch.object(QMessageBox,'information'):
+                patch.object(QMessageBox,'information'), \
+                patch('client_export_ui.ClientExportForm.exec',new=lambda dialog:(dialog.save(),dialog.result())[1]):
             w.export_planning_pdf()
         self.assertEqual(w.gantt.get_state(),before)
         _,text=pdf_contents(output);self.assertIn('01/01/2026',text);self.assertIn('31/12/2027',text)

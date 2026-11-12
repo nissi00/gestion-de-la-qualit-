@@ -261,10 +261,13 @@ class Store:
 
     def cards(self,archived=False,token=None):
         with self.connect() as c:
-            if archived:
-                self.user(c,token)
-            return [dict(r) for r in c.execute('''SELECT p.id,p.title,p.kind,p.description,p.parent_id,p.archived,p.process_family,u.name AS owner_name
+            user=self.user(c,token) if token or archived else None
+            cards=[dict(r) for r in c.execute('''SELECT p.id,p.title,p.kind,p.description,p.parent_id,p.archived,p.process_family,u.name AS owner_name
                     FROM processes p JOIN users u ON u.id=p.owner_id WHERE (? OR p.archived=0) ORDER BY p.id''',(bool(archived),))]
+            if user:
+                owned={row[0] for row in c.execute('SELECT id FROM processes WHERE owner_id=?',(user['id'],))}
+                for card in cards:card['can_manage']=bool(user['admin'] or card['id'] in owned)
+            return cards
 
     def detail(self,token,pid,archived=False):
         with self.connect() as c:
@@ -399,13 +402,13 @@ class Store:
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
             u=self.user(c,token)
-            if not u['admin']:
-                raise Error('La création d’un espace est réservée à l’administration.',403)
             title,kind,desc=text(data,'title',160),text(data,'kind',40),text(data,'description',2000)
             if kind not in ('Projet','Processus qualité','Sous-processus'):
                 raise Error('Type invalide.')
             extra=validate_space_fields(data,kind)
-            owner=number(data.get('owner_id'))
+            owner=number(data.get('owner_id',u['id']))
+            if not u['admin'] and owner!=u['id']:
+                raise Error('Vous devenez coordinateur des espaces que vous créez. Seule l’administration peut désigner un autre coordinateur.',403)
             if not c.execute('SELECT 1 FROM users WHERE id=? AND active=1',(owner,)).fetchone():
                 raise Error('Coordinateur inconnu.')
             parent=data.get('parent_id') or None

@@ -18,7 +18,7 @@ from test_register_structure import free_sheet, workbook, cells
 
 try:
     from PySide6.QtCore import Qt, QTimer, QCoreApplication, QEvent
-    from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QDialog, QDialogButtonBox, QLineEdit
+    from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QDialog, QDialogButtonBox, QLineEdit, QMenu
     from PySide6.QtTest import QTest
     from quality_ui import QualityPanel, DocumentForm
     from register_ui import StructureDialog, ImportDialog, META
@@ -66,6 +66,41 @@ class RegisterUITests(unittest.TestCase):
         directory = os.environ.get('TP_REGISTER_CAPTURE_DIR')
         if directory:
             Path(directory).mkdir(parents=True, exist_ok=True); self.host.grab().save(str(Path(directory)/(name+'.png')))
+
+    def test_context_menu_copies_full_name_without_changing_document_or_simple_name_editor(self):
+        doc=self.store.quality.save_document('test',1,dict(doc_type='REG',process_code='STR',title='loi de france',indice='A'))['document']
+        self.panel.reload();self.events();table=self.panel.documents_table;table.setColumnWidth(1,55)
+        self.panel.select_document(doc['id']);self.events()
+        position=table.visualItemRect(table.item(table.currentRow(),1)).center()
+        errors=[]
+        def choose():
+            menu=self.app.activePopupWidget()
+            try:
+                self.assertIsInstance(menu,QMenu)
+                self.assertEqual(menu.actions()[0].text(),'Copier le nom complet')
+                menu.actions()[0].trigger()
+            except Exception as error:errors.append(error)
+            finally:
+                for widget in table.findChildren(QMenu):widget.close()
+        QTimer.singleShot(0,choose);self.panel.document_context_menu(position)
+        if errors:raise errors[0]
+        self.assertEqual(self.app.clipboard().text(),'REG-STR-001_loi_de_france_A')
+        current=self.store.quality.snapshot('test',1)['documents'][0]
+        self.assertEqual(current['title'],'loi de france');self.assertEqual(current['version'],doc['version'])
+        index=table.model().index(table.currentRow(),1)
+        field=table.itemDelegate().createEditor(table,None,index)
+        self.assertEqual(field.text(),'loi de france');field.deleteLater()
+
+    def test_copy_name_works_read_only_and_stops_after_private_data_is_cleared(self):
+        doc=self.store.quality.save_document('test',1,dict(doc_type='PR',process_code='SMQ',title='Document consultable',indice='B'))['document']
+        self.store.archive_process('test',1,dict(archived=True));self.panel.reload();self.events()
+        self.assertFalse(self.panel.can_edit)
+        self.panel.copy_document_name(doc['id'])
+        self.assertEqual(self.app.clipboard().text(),'PR-SMQ-001_Document_consultable_B')
+        self.store.sessions.clear();self.panel.reload();self.events()
+        self.app.clipboard().setText('Sentinelle');self.panel.copy_document_name(doc['id'])
+        self.assertEqual(self.app.clipboard().text(),'Sentinelle')
+        self.assertEqual(self.panel.documents_table.rowCount(),0)
 
     def test_import_preview_real_save_reopen_and_cell_delegate_edits_server(self):
         path = Path(self.tmp.name)/'exemple.xlsx'

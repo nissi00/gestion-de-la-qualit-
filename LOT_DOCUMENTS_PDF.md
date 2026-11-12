@@ -1,5 +1,17 @@
 # Noms documentaires, équipe, sous-espaces et planning client
 
+## Complément après la version 0.2.42 : création et copie
+
+Tout utilisateur connecté, actif et ayant remplacé son mot de passe provisoire peut créer un espace autonome depuis **Créer un espace**. Il en devient automatiquement coordinateur et peut ensuite définir ses collaborateurs. L'administration conserve ses droits globaux et peut toujours attribuer un autre coordinateur lors d'une création.
+
+Depuis **Sous-espaces**, le coordinateur du parent actif ou l'administrateur dispose de **Créer un sous-espace**. Le formulaire propose le parent et le type Sous-processus ; le créateur non administrateur est coordinateur de la nouvelle création. Le rattachement reste contrôlé par le serveur. Aucun membre du parent n'est automatiquement ajouté à l'enfant et aucun accès n'est donné aux autres espaces ni à l'administration des comptes.
+
+Le formulaire d'un premier espace ne demande pas l'accès à l'annuaire réservé aux coordinateurs : il utilise le compte connecté. Après création, la gestion des collaborateurs conserve ses droits actuels. Si le serveur n'annonce pas `space_creation`, un nouveau client conserve la création administrative antérieure et attend la mise à jour du serveur pour l'ouvrir aux autres utilisateurs.
+
+Dans **Registre qualité → Liste Maître**, un clic droit sur une fiche propose **Copier le nom complet**. Le presse-papiers reçoit toute la valeur construite, même si la colonne est étroite. Cette action fonctionne également en consultation et dans un espace archivé. Elle n'enregistre aucune modification de fiche. Le double-clic reste l'éditeur du nom simple. La connexion par mot de passe est conservée.
+
+Les fonctions ci-dessous décrivent le lot livré en 0.2.42 et restent disponibles.
+
 Base de ce lot : version 0.2.40 installée sur Tech_11. Les références restent uniques dans l'entreprise. Les droits propres aux espaces, leurs rattachements, l'archivage et les associations documentaires au planning conservent leurs règles.
 
 ## Registre qualité → Liste Maître

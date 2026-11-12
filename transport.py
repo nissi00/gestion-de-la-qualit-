@@ -92,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Error('Paramètres de consultation invalides.')
             archived=query.get('archived')==['1']
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure','register_mapping','document_names']}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure','register_mapping','document_names','space_creation']}
             elif path=='/modeling' and method=='GET':
                 result=s.modeling.spaces(token)
             elif (m:=re.fullmatch(r'/processes/(\d+)/diagrams',path)) and method=='GET':

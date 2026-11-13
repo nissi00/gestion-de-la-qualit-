@@ -53,6 +53,17 @@ def display(value, column):
     return str(value)
 
 
+def master_text(document, column, extras):
+    """Présentation commune à la Liste Maître et aux registres des espaces."""
+    cid = column['id']
+    value = document.get(cid, '') if column.get('native') else extras.get(cid, '')
+    if column.get('native') and cid == 'title':
+        return document_name(document)
+    if column.get('native') and cid in ('effect_date', 'review_date'):
+        return display(value, dict(column,type='date'))
+    return display(value,column)
+
+
 def input_value(widget, column):
     value = widget.currentData() if isinstance(widget, QComboBox) else widget.text()
     if column.get('type') == 'date' and isinstance(value, str) and '/' in value:
@@ -405,7 +416,7 @@ class StructureController:
                 item = table.item(row, col)
                 if item is None:
                     item = QTableWidgetItem(display(value, definition)); table.setItem(row, col, item)
-                elif not native: item.setText(display(value, definition))
+                item.setText(master_text(doc, definition, extras))
                 if native and cid == 'title':
                     item.setText(document_name(doc))
                     item.setToolTip(document_name(doc)+'\nNom saisi : '+str(value))

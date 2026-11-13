@@ -284,7 +284,9 @@ class DocumentForm(QualityForm):
             browse = button('Choisir le fichier partagé…', self.browse_location)
             self.form.addRow('', browse)
             if document:
-                self.task_links = task_choices(owner.snapshot.get('tasks', []), current.get('task_ids', []))
+                tasks = [t for t in owner.snapshot.get('tasks', [])
+                         if owner.pid is not None or t.get('pid') == current.get('pid')]
+                self.task_links = task_choices(tasks, current.get('task_ids', []))
                 self.form.addRow('Tâches associées (facultatif)', self.task_links)
                 self.form.addRow(label('Décochez pour retirer un lien. Les tâches grisées sont en lecture seule.', 'subtitle', True))
         if document:
@@ -522,7 +524,7 @@ class QualityPanel(QWidget):
     def __init__(self, api, pid, parent=None):
         super().__init__(parent)
         self.api, self.pid = api, pid
-        self.endpoint = f'/processes/{pid}/quality'
+        self.endpoint = '/quality' if pid is None else f'/processes/{pid}/quality'
         self.snapshot = {}
         self.can_edit = self.can_manage = False
         self._restore_serial = 0

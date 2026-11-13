@@ -116,7 +116,7 @@ class QualityTests(unittest.TestCase):
 
     def test_permissions_and_space_isolation(self):
         self.error(401, lambda: self.q.snapshot('', 1))
-        self.error(403, lambda: self.q.snapshot(self.other, 1))
+        self.assertFalse(self.q.snapshot(self.other, 1)['can_edit'])
         self.error(403, lambda: self.create(pid=2))
         doc = self.create()
         self.error(404, lambda: self.q.save_document(self.admin, 2, dict(version=1, title='Autre'), doc['id']))

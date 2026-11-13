@@ -103,7 +103,7 @@ class RegisterTests(unittest.TestCase):
     def test_permissions_archives_and_no_public_access(self):
         sheet = self.add_sheet(); cid = sheet['columns'][0]['id']
         self.error(401, lambda: self.r.snapshot('', 1))
-        self.error(403, lambda: self.r.snapshot('4', 1))
+        self.assertFalse(self.r.snapshot('4', 1)['can_edit'])
         self.error(403, lambda: self.r.save_layout('3', 1, self.layout()))
         self.write(sheet, {cid: 'Saisie membre'}, token='3')
         self.store.archive_process(self.token, 1, {'archived': True})

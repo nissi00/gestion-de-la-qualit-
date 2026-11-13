@@ -35,8 +35,8 @@ def run_check(destination):
                     z.writestr('xl/workbook.xml', f'<workbook xmlns="{ns}" xmlns:r="{rel}"><sheets><sheet name="Suivi fictif" sheetId="1" r:id="s1"/></sheets></workbook>')
                     z.writestr('xl/_rels/workbook.xml.rels', f'<Relationships><Relationship Id="s1" Type="{rel}/worksheet" Target="worksheets/s1.xml"/></Relationships>')
                     z.writestr('xl/worksheets/s1.xml', f'<worksheet xmlns="{ns}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Libellé</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Avant</t></is></c></row></sheetData></worksheet>')
-                payload = read_workbook(path); api.request('/processes/1/quality/workbook', dict(version=0, sheets=payload['sheets'], rows=payload['rows']))
-                host = QWidget(); host.resize(1100, 720); panel = QualityPanel(api, 1, host); QVBoxLayout(host).addWidget(panel); host.show(); app.processEvents()
+                payload = read_workbook(path); api.request('/quality/workbook', dict(version=0, sheets=payload['sheets'], rows=payload['rows']))
+                host = QWidget(); host.resize(1100, 720); panel = QualityPanel(api, None, host); QVBoxLayout(host).addWidget(panel); host.show(); app.processEvents()
                 sheet = payload['sheets'][0]; page = panel.structure.free_pages[sheet['id']]
                 panel.tabs.setCurrentWidget(page); meta = page.table.item(0, 0).data(META)
                 panel.structure.save_cell(meta, 'Après'); app.processEvents()
@@ -44,7 +44,7 @@ def run_check(destination):
                 assert panel.structure.free_pages[sheet['id']].table.item(0, 0).text() == 'Après'
                 result.update(imported=True, edited=True, reopened=True)
                 layout = panel.structure.state['layout']; layout['sheets'].append(dict(id=identifier(), kind='table', name='Neuvième feuille', columns=[dict(id=identifier('c'), label='Texte', type='text', native=False, options=[])]))
-                api.request('/processes/1/quality/structure', layout); panel.reload(); app.processEvents()
+                api.request('/quality/structure', layout); panel.reload(); app.processEvents()
                 panel.tabs.setCurrentIndex(0); app.processEvents(); assert panel.structure.right.isEnabled()
                 panel.structure.right.click(); app.processEvents(); assert panel.tabs.currentIndex() == 8
                 # Même bouton que dans le client : le modèle connu remplit la

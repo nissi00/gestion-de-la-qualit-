@@ -48,9 +48,9 @@ class BusinessTests(unittest.TestCase):
         self.error(401,lambda:self.s.detail('',1))
 
     def test_permissions_and_independent_children(self):
-        self.s.detail(self.alice,1);self.error(403,lambda:self.s.detail(self.alice,4));self.error(403,lambda:self.s.detail(self.claire,1))
+        self.s.detail(self.alice,1);self.assertFalse(self.s.detail(self.alice,4)['can_write']);self.assertFalse(self.s.detail(self.claire,1)['can_write'])
         self.s.detail(self.claire,4);self.s.detail(self.admin,4)
-        self.s.members(self.admin,3,{'ids':[2,3,4]});self.s.detail(self.claire,3);self.error(403,lambda:self.s.detail(self.claire,2))
+        self.s.members(self.admin,3,{'ids':[2,3,4]});self.s.detail(self.claire,3);self.assertFalse(self.s.detail(self.claire,2)['can_write'])
 
     def test_password_hash_and_login_throttle(self):
         for _ in range(8):self.error(401,lambda:self.s.login(dict(username='unknown',password='bad'),'test'))
@@ -80,7 +80,7 @@ class BusinessTests(unittest.TestCase):
         self.error(400,lambda:self.s.save_task(self.bruno,dict(version=1,status='Terminée',progress=100),tid))
         data=dict(name='preuve.txt',content=base64.b64encode(b'preuve').decode())
         self.error(403,lambda:self.s.upload(self.claire,tid,data))
-        did=self.s.upload(self.bruno,tid,data)['id'];self.error(403,lambda:self.s.download(self.claire,did))
+        did=self.s.upload(self.bruno,tid,data)['id'];self.assertEqual(base64.b64decode(self.s.download(self.claire,did)['content']),b'preuve')
         self.assertEqual(base64.b64decode(self.s.download(self.alice,did)['content']),b'preuve')
         self.s.save_task(self.bruno,dict(version=1,status='Terminée',progress=100),tid)
         self.assertEqual(self.task(tid)['status'],'Terminée')
@@ -106,7 +106,7 @@ class BusinessTests(unittest.TestCase):
         self.assertTrue(self.s.detail(token,pid)['manager'])
         self.error(400,lambda:self.s.create_process(self.alice,{}));self.error(403,lambda:self.s.admin(self.alice))
 
-    def test_new_user_creates_own_space_without_admin_or_other_space_access(self):
+    def test_new_user_creates_own_space_with_shared_read_but_no_other_write_rights(self):
         password='Provisoire-test-2026'
         uid=self.s.create_user(self.admin,dict(username='nouveau',name='Nouveau',email='nouveau@example.invalid',password=password))['id']
         token=self.s.login(dict(username='nouveau',password=password))['token']
@@ -120,8 +120,8 @@ class BusinessTests(unittest.TestCase):
         detail=self.s.detail(token,pid)
         self.assertEqual(detail['process']['owner_id'],uid);self.assertTrue(detail['manager'])
         self.assertEqual([m['id'] for m in detail['members']],[uid])
-        self.error(403,lambda:self.s.detail(token,1));self.error(403,lambda:self.s.admin(token))
-        self.error(403,lambda:self.s.detail(self.alice,pid))
+        self.assertFalse(self.s.detail(token,1)['can_write']);self.error(403,lambda:self.s.admin(token))
+        self.assertFalse(self.s.detail(self.alice,pid)['can_write'])
         self.assertFalse(self.s.login(dict(username='nouveau',password='Personnel-test-2026'))['user']['admin'])
         cards=self.s.cards(token=token)
         self.assertTrue(next(c for c in cards if c['id']==pid)['can_manage'])
@@ -138,7 +138,7 @@ class BusinessTests(unittest.TestCase):
         detail=self.s.detail(self.bruno,pid)
         self.assertEqual(detail['process']['owner_id'],3)
         self.assertEqual([m['id'] for m in detail['members']],[3])
-        self.error(403,lambda:self.s.detail(self.alice,pid))
+        self.assertFalse(self.s.detail(self.alice,pid)['can_write'])
         self.s.archive_process(self.admin,3,dict(archived=True))
         self.error(409,lambda:self.s.create_process(self.bruno,dict(payload,parent_id=3)))
 

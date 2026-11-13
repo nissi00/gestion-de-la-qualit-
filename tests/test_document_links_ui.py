@@ -53,7 +53,7 @@ class LinkUITests(LinkFixture):
             choices.item(0).setCheckState(Qt.Checked);form.save()
         self.modal(w.associate_documents,associate)
         self.assertEqual(w.gantt.get_state(),before)
-        registry=w.quality_panel;registry.select_document(doc['id']);w._tabs.setCurrentWidget(registry)
+        w.quality_registry();registry=w.quality_panel;registry.select_document(doc['id'])
         def edit(form):
             self.assertIsInstance(form,DocumentForm)
             form.indice.setText('A');form.effect_date.setText('01/01/2026')
@@ -65,15 +65,16 @@ class LinkUITests(LinkFixture):
             form.verifier.setCurrentText('Vérificateur corrigé');form.save()
         self.modal(registry.edit_button.click,edit)
         self.assertIs(w.quality_panel,registry)
+        self.assertEqual(registry.selected_document()['verifier'],'Vérificateur corrigé')
+        w.go_back();self.app.processEvents()
         self.assertEqual(w.gantt.get_state(),before)
         self.assertEqual(next(d for d in w.detail['registry_documents'] if d['id']==doc['id'])['task_ids'],[2,3])
-        self.assertEqual(registry.selected_document()['verifier'],'Vérificateur corrigé')
         w.select_task(3)
         self.assertIn(doc['reference'],w.doc_list.item(0).text())
         self.assertTrue(w.unlink_button.isEnabled())
         with patch.object(w,'confirm',return_value=True):w.unlink_document()
-        self.assertEqual(w.quality_panel.snapshot['documents'][0]['task_ids'],[2])
-        self.assertEqual(w.quality_panel.snapshot['documents'][0]['location'],SHARED)
+        self.assertEqual(w.document_register_panel.snapshot['documents'][0]['task_ids'],[2])
+        self.assertEqual(w.document_register_panel.snapshot['documents'][0]['location'],SHARED)
         self.assertFalse(any(b.text()=='Enregistrer une copie…' for b in w.findChildren(QPushButton)))
 
     def test_open_uses_shared_original_without_downloading_and_missing_file_is_clear(self):
@@ -92,7 +93,7 @@ class LinkUITests(LinkFixture):
             with self.assertRaisesRegex(Error,'introuvable ou inaccessible'):w.open_document()
 
     def test_old_server_form_omits_new_fields(self):
-        doc=self.doc();registry=self.window.quality_panel;registry.reload()
+        doc=self.doc();self.window.quality_registry();registry=self.window.quality_panel;registry.reload()
         registry.snapshot['features']=[]
         form=DocumentForm(registry,doc)
         self.assertIsNone(form.task_links)

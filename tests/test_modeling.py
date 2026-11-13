@@ -44,10 +44,10 @@ class ModelingTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT COUNT(*) FROM model_versions WHERE did=?',(doc['id'],)).fetchone()[0],2)
             self.assertEqual(c.execute('SELECT xml FROM model_versions WHERE did=? AND version=1',(doc['id'],)).fetchone()[0],EMPTY_DIAGRAM)
     def test_space_permissions_and_archived_read_only(self):
-        doc=self.doc();self.error(lambda:self.m.listing(self.tokens['claire'],1),403)
-        self.error(lambda:self.m.document(self.tokens['claire'],1,doc['id']),403)
+        doc=self.doc();self.assertFalse(self.m.listing(self.tokens['claire'],1)['can_edit'])
+        self.assertFalse(self.m.document(self.tokens['claire'],1,doc['id'])['can_edit'])
         self.error(lambda:self.m.save(self.tokens['claire'],1,dict(name='Interdit',xml=EMPTY_DIAGRAM)),403)
-        self.assertEqual({p['id'] for p in self.m.spaces(self.tokens['claire'])['spaces']},{4})
+        self.assertEqual({p['id'] for p in self.m.spaces(self.tokens['claire'])['spaces']},{1,2,3,4})
         self.error(lambda:self.m.document(self.tokens['admin'],2,doc['id']),404)
         self.s.archive_process(self.tokens['admin'],1,dict(archived=True))
         self.assertFalse(self.m.listing(self.tokens['bruno'],1)['can_edit'])

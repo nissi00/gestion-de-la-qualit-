@@ -240,7 +240,7 @@ class TaskForm(Form):
             self.form.addRow(title,w)
         if not detail['manager']:
             for w in [self.title,self.desc,self.assignee,self.start,self.end,self.doc,self.pred,self.reminder]:w.setEnabled(False)
-        if task and not detail['manager'] and task['assignee']!=(api.user or {}).get('id'):
+        if task and not detail['manager'] and (task['assignee']!=(api.user or {}).get('id') or not detail.get('can_write',True)):
             self.status.setEnabled(False);self.progress.setEnabled(False);self.buttons.button(QDialogButtonBox.Save).hide()
             self.error.setText('Lecture seule : tâche affectée à un autre collaborateur.')
         if detail['process'].get('archived') or task and task.get('archived'):

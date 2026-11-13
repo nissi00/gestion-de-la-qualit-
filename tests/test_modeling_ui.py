@@ -50,10 +50,10 @@ class ModelingUITests(unittest.TestCase):
             try:
                 api=Client(f'http://127.0.0.1:{server.server_port}');api.login('bruno','Demo-2026!')
                 window=MainWindow(api,True);window.show();window.open_process(1)
-                self.assertIn('Conception',[window._tabs.tabText(i) for i in range(window._tabs.count())])
+                self.assertIn('Identification',[window._tabs.tabText(i) for i in range(window._tabs.count())])
                 window.modeling();self.assertIsInstance(window.modeling_panel,ModelingPanel)
                 self.assertFalse(window.nav_modeling.isHidden());self.assertTrue(window.nav_admin.isHidden())
-                self.assertEqual({window.modeling_panel.spaces.itemData(i) for i in range(1,window.modeling_panel.spaces.count())},{1,2,3})
+                self.assertEqual({window.modeling_panel.spaces.itemData(i) for i in range(1,window.modeling_panel.spaces.count())},{1,2,3,4})
                 window.server_features.discard('modeling');window.modeling();self.assertIsNone(window.modeling_panel)
             finally:
                 if window:window.close();self.app.processEvents()

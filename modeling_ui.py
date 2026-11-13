@@ -80,12 +80,12 @@ class DiagramEditor(QDialog):
         super().__init__(parent)
         self.api,self.pid,self.document,self.can_edit=api,pid,document,can_edit
         self.loaded=False;self.dirty=False;self.saved=False;self.pending=None;self.invalid_session=False
-        self.setWindowTitle('Conception — '+document['name']+' — Tech Process');self.resize(1350,900)
+        self.setWindowTitle('Identification — '+document['name']+' — Tech Process');self.resize(1350,900)
         screen=QApplication.primaryScreen()
         if screen:
             available=screen.availableGeometry();self.resize(min(1350,available.width()-30),min(900,available.height()-40))
         self.setMinimumSize(780,500)
-        layout=QVBoxLayout(self);bar=QHBoxLayout();bar.addWidget(label('CONCEPTION','eyebrow'))
+        layout=QVBoxLayout(self);bar=QHBoxLayout();bar.addWidget(label('IDENTIFICATION','eyebrow'))
         self.name=QLineEdit(document['name']);self.name.setMaxLength(160);self.name.setReadOnly(not can_edit);bar.addWidget(self.name,1)
         self.save_button=button('Enregistrer',lambda:self.request('save'),True);self.save_button.setEnabled(False);bar.addWidget(self.save_button)
         self.export_buttons=[]
@@ -148,7 +148,7 @@ class DiagramEditor(QDialog):
             result=self.api.request(f'/processes/{self.pid}/diagrams/{self.document["id"]}',
                   dict(name=self.name.text(),xml=xml,version=self.document['version']))
             self.document=result['document'];self.saved=True;self.dirty=False
-            self.setWindowTitle('Conception — '+self.document['name']+' — Tech Process')
+            self.setWindowTitle('Identification — '+self.document['name']+' — Tech Process')
             self.view.send(dict(action='status',modified=False,message='Enregistré sur le serveur interne'))
             self.notice.setText('Enregistré · Version '+str(self.document['version']))
         except Error as error:
@@ -230,7 +230,7 @@ class ModelingPanel(QWidget):
         self.spaces.currentIndexChanged.connect(self.select_space);self.reload()
     def select_space(self):self.pid=self.spaces.currentData();self.reload()
     def licenses(self):
-        dialog=QDialog(self);dialog.setWindowTitle('Composants libres — Conception');dialog.resize(850,650)
+        dialog=QDialog(self);dialog.setWindowTitle('Composants libres — Identification');dialog.resize(850,650)
         layout=QVBoxLayout(dialog);browser=QTextBrowser();browser.setOpenExternalLinks(False)
         root=Path(__file__).resolve().parent
         sources=[root/'THIRD_PARTY_NOTICES.md']+sorted((root/'third_party').glob('*.txt'))+sorted((root/'vendor/drawio/licenses').glob('*.txt'))
@@ -266,7 +266,7 @@ class ModelingPanel(QWidget):
                     item=QTableWidgetItem(str(doc[key]));item.setData(Qt.UserRole,doc['id']);self.list.setItem(row,col,item)
             self.new_button.setEnabled(self.snapshot['can_edit']);self.open_button.setEnabled(bool(docs))
             if docs:self.list.setCurrentCell(0,0)
-            self.notice.setText(self.snapshot['process']['title']+(' · Lecture seule (espace archivé)' if not self.snapshot['can_edit'] else ' · Accès réservé aux membres de cet espace'))
+            self.notice.setText(self.snapshot['process']['title']+(' · Lecture seule' if not self.snapshot['can_edit'] else ' · Modification ouverte aux membres de cet espace'))
         except (Error,OSError) as error:self.notice.setText(str(error));self.snapshot=None
     def create(self):
         if not self.snapshot or not self.snapshot['can_edit']:return

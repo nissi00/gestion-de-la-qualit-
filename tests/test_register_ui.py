@@ -46,7 +46,7 @@ class RegisterUITests(unittest.TestCase):
         self.server = Server(('127.0.0.1', 0), self.store); threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.api = Client(f'http://127.0.0.1:{self.server.server_port}'); self.api.token = 'test'
         self.host = QWidget(); self.host.setStyleSheet(STYLE); self.host.resize(1180, 760)
-        self.panel = QualityPanel(self.api, 1, self.host); QVBoxLayout(self.host).addWidget(self.panel)
+        self.panel = QualityPanel(self.api, None, self.host); QVBoxLayout(self.host).addWidget(self.panel)
         self.host.show(); self.events()
 
     def tearDown(self):
@@ -59,8 +59,8 @@ class RegisterUITests(unittest.TestCase):
         self.app.processEvents(); QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete); self.app.processEvents()
 
     def add(self, count=1):
-        layout = self.store.register.snapshot('test', 1)['layout']; sheets = [free_sheet('Libre '+str(i)) for i in range(count)]
-        layout['sheets'] += sheets; self.store.register.save_layout('test', 1, layout); self.panel.reload(); self.events(); return sheets
+        layout = self.store.register.snapshot('test', None)['layout']; sheets = [free_sheet('Libre '+str(i)) for i in range(count)]
+        layout['sheets'] += sheets; self.store.register.save_layout('test', None, layout); self.panel.reload(); self.events(); return sheets
 
     def capture(self, name):
         directory = os.environ.get('TP_REGISTER_CAPTURE_DIR')
@@ -68,7 +68,7 @@ class RegisterUITests(unittest.TestCase):
             Path(directory).mkdir(parents=True, exist_ok=True); self.host.grab().save(str(Path(directory)/(name+'.png')))
 
     def test_context_menu_copies_full_name_without_changing_document_or_simple_name_editor(self):
-        doc=self.store.quality.save_document('test',1,dict(doc_type='REG',process_code='STR',title='loi de france',indice='A'))['document']
+        doc=self.store.quality.save_document('test',None,dict(doc_type='REG',process_code='STR',title='loi de france',indice='A'))['document']
         self.panel.reload();self.events();table=self.panel.documents_table;table.setColumnWidth(1,55)
         self.panel.select_document(doc['id']);self.events()
         position=table.visualItemRect(table.item(table.currentRow(),1)).center()
@@ -85,16 +85,16 @@ class RegisterUITests(unittest.TestCase):
         QTimer.singleShot(0,choose);self.panel.document_context_menu(position)
         if errors:raise errors[0]
         self.assertEqual(self.app.clipboard().text(),'REG-STR-001_loi_de_france_A')
-        current=self.store.quality.snapshot('test',1)['documents'][0]
+        current=self.store.quality.snapshot('test',None)['documents'][0]
         self.assertEqual(current['title'],'loi de france');self.assertEqual(current['version'],doc['version'])
         index=table.model().index(table.currentRow(),1)
         field=table.itemDelegate().createEditor(table,None,index)
         self.assertEqual(field.text(),'loi de france');field.deleteLater()
 
-    def test_copy_name_works_read_only_and_stops_after_private_data_is_cleared(self):
-        doc=self.store.quality.save_document('test',1,dict(doc_type='PR',process_code='SMQ',title='Document consultable',indice='B'))['document']
+    def test_copy_name_survives_space_archive_and_stops_after_private_data_is_cleared(self):
+        doc=self.store.quality.save_document('test',None,dict(doc_type='PR',process_code='SMQ',title='Document consultable',indice='B'))['document']
         self.store.archive_process('test',1,dict(archived=True));self.panel.reload();self.events()
-        self.assertFalse(self.panel.can_edit)
+        self.assertTrue(self.panel.can_edit)
         self.panel.copy_document_name(doc['id'])
         self.assertEqual(self.app.clipboard().text(),'PR-SMQ-001_Document_consultable_B')
         self.store.sessions.clear();self.panel.reload();self.events()
@@ -112,14 +112,14 @@ class RegisterUITests(unittest.TestCase):
         index = page.table.model().index(0, 0); delegate = page.table.itemDelegate()
         field = delegate.createEditor(page.table, None, index); field.setText('Après modification')
         delegate.setModelData(field, page.table.model(), index); self.events()
-        values = self.store.register.snapshot('test', 1)['rows'][0]['values']
+        values = self.store.register.snapshot('test', None)['rows'][0]['values']
         self.assertEqual(values[sheet['columns'][0]['id']], 'Après modification')
         self.assertEqual(self.panel.tabs.currentWidget().property('sheet_id'), sheet['id'])
         self.panel.reload(); self.events()
         self.assertEqual(self.panel.structure.free_pages[sheet['id']].table.item(0, 0).text(), 'Après modification')
 
     def test_advanced_native_labels_form_extras_and_cell_edit_preserve_document(self):
-        doc = self.store.quality.save_document('test', 1, dict(doc_type='PR', process_code='SMQ', title='Avant',
+        doc = self.store.quality.save_document('test', None, dict(doc_type='PR', process_code='SMQ', title='Avant',
             indice='A',effect_date='2026-01-01',writer='Rédacteur',verifier='Vérificateur',
             approver='Approbateur',classification='Interne',location=r'\\serveur\qualite\procedure.docx'))
         layout = self.panel.structure.state['layout']; dialog = StructureDialog(self.panel.structure)
@@ -139,7 +139,7 @@ class RegisterUITests(unittest.TestCase):
         self.assertFalse(bool(table.item(0, 0).flags() & Qt.ItemIsEditable))
         self.assertTrue(bool(table.item(0, 1).flags() & Qt.ItemIsEditable))
         meta = table.item(0, 1).data(META); self.panel.structure.save_cell(meta, 'Cellule modifiée'); self.events()
-        self.assertEqual(self.store.quality.snapshot('test', 1)['documents'][0]['title'], 'Cellule modifiée')
+        self.assertEqual(self.store.quality.snapshot('test', None)['documents'][0]['title'], 'Cellule modifiée')
         self.capture('registre-personnalise')
 
     def test_small_arrows_activate_only_after_eight_tabs_and_plus_adds_sheet(self):
@@ -147,7 +147,7 @@ class RegisterUITests(unittest.TestCase):
         self.assertEqual(self.panel.tabs.count(), 7); self.assertFalse(s.left.isEnabled()); self.assertFalse(s.right.isEnabled())
         self.add(); self.assertEqual(self.panel.tabs.count(), 8); self.assertFalse(s.right.isEnabled())
         layout = s.state['layout']; layout['sheets'].append(free_sheet('Neuvième feuille'))
-        self.store.register.save_layout('test', 1, layout); self.panel.reload(); self.events()
+        self.store.register.save_layout('test', None, layout); self.panel.reload(); self.events()
         self.assertTrue(s.right.isEnabled()); s.right.click(); self.events()
         self.assertTrue(s.left.isEnabled()); self.assertEqual(self.panel.tabs.currentIndex(), 8)
         self.assertEqual(sum(self.panel.tabs.isTabVisible(i) for i in range(9)), 1)
@@ -156,22 +156,22 @@ class RegisterUITests(unittest.TestCase):
         dialog.new.name.setText('Feuille créée sans Excel'); dialog.save(); self.assertEqual(dialog.result(), QDialog.Accepted)
         self.panel.reload(); self.assertEqual(self.panel.tabs.count(), 10)
 
-    def test_editing_choices_source_changes_and_archived_sheet_is_readonly(self):
+    def test_editing_global_sheet_stays_available_when_a_space_is_archived(self):
         sheet = self.add()[0]; cid = sheet['columns'][0]['id']
         layout = self.panel.structure.state['layout']; column = layout['sheets'][-1]['columns'][0]
-        column.update(type='choice', options=['A', 'B']); self.store.register.save_layout('test', 1, layout)
-        row = self.store.register.save_row('test', 1, sheet['id'], dict(layout_version=2, values={cid: 'A'}))
+        column.update(type='choice', options=['A', 'B']); self.store.register.save_layout('test', None, layout)
+        row = self.store.register.save_row('test', None, sheet['id'], dict(layout_version=2, values={cid: 'A'}))
         self.panel.reload(); self.events(); page = self.panel.structure.free_pages[sheet['id']]
         self.panel.tabs.setCurrentWidget(page); self.events(); index = page.table.model().index(0, 0)
         field = page.table.itemDelegate().createEditor(page.table, None, index)
         self.assertEqual([field.itemText(i) for i in range(field.count())], ['', 'A', 'B']); field.deleteLater()
-        self.store.archive_process('test', 1, {'archived': True}); self.panel.reload(); self.events()
+        self.store.archive_process('test',1, {'archived': True}); self.panel.reload(); self.events()
         page = self.panel.structure.free_pages[sheet['id']]
-        self.assertFalse(page.add.isEnabled()); self.assertFalse(page.table.item(0, 0).flags() & Qt.ItemIsEditable)
-        self.assertFalse(self.panel.structure.gear.isVisible())
+        self.assertTrue(page.add.isEnabled()); self.assertTrue(page.table.item(0, 0).flags() & Qt.ItemIsEditable)
+        self.assertTrue(self.panel.structure.gear.isVisible())
 
     def test_no_privacy_leak_when_authentication_is_revoked(self):
-        sheet = self.add()[0]; self.store.register.save_row('test', 1, sheet['id'], dict(layout_version=1, values={sheet['columns'][0]['id']: 'Privé'}))
+        sheet = self.add()[0]; self.store.register.save_row('test', None, sheet['id'], dict(layout_version=1, values={sheet['columns'][0]['id']: 'Privé'}))
         self.panel.reload(); self.events(); self.assertTrue(self.panel.structure.free_pages)
         self.store.sessions.clear(); self.panel.reload(); self.events()
         self.assertIsNone(self.panel.structure.state); self.assertFalse(self.panel.structure.free_pages)

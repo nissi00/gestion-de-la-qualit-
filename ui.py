@@ -25,8 +25,9 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','space_creation'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','space_creation','global_quality_registry','shared_space_read'} if demo else set()
         self.quality_panel=None
+        self.document_register_panel=None
         self.modeling_panel=None
         self.admin_space_filter=None
         self.client_export_options={}
@@ -39,7 +40,8 @@ class MainWindow(QMainWindow):
         self.nav_home=button('Accueil des espaces',self.action(self.home));self.nav_dash=button('Mon tableau de bord',self.action(self.dashboard))
         self.nav_admin=button('Administration',self.action(self.administration))
         self.nav_modeling=button('Modélisation',self.action(self.modeling))
-        for b in (self.nav_home,self.nav_dash,self.nav_admin,self.nav_modeling):b.setObjectName('nav');b.setCheckable(True);s.addWidget(b)
+        self.nav_quality=button('Registre qualité',self.action(self.quality_registry))
+        for b in (self.nav_home,self.nav_dash,self.nav_admin,self.nav_modeling,self.nav_quality):b.setObjectName('nav');b.setCheckable(True);s.addWidget(b)
         s.addStretch();s.addWidget(label('PROJETS & QUALITÉ'));s.addWidget(label('Un planning partagé.\nDes responsabilités claires.\nLes documents au bon endroit.',wrap=True));s.addSpacing(22)
         self.user_label=label('Session non connectée',wrap=True);s.addWidget(self.user_label)
         self.logout_button=button('Se déconnecter',self.action(self.logout));s.addWidget(self.logout_button)
@@ -137,7 +139,9 @@ class MainWindow(QMainWindow):
             state=dict(search=self.search.text(),kind=self.type_filter.currentText(),family=self.family_filter.currentData(),scroll=self.home_scroll.verticalScrollBar().value())
         elif self._view[0]=='process':
             state=dict(calendar=self.gantt.get_state(),tid=self.tid,all_docs=self.all_docs.isChecked(),archives=self.include_archives.isChecked(),splitter=self.process_splitter.sizes(),planning_scroll=self.planning_scroll.verticalScrollBar().value())
-            if self.quality_panel is not None:state['quality']=self.quality_panel.get_state()
+            if self.document_register_panel is not None:state['register']=self.document_register_panel.get_state()
+        elif self._view[0]=='quality' and self.quality_panel is not None:
+            state['quality']=self.quality_panel.get_state()
         elif self._view[0]=='admin' and self.admin_space_filter is not None:
             state={'space_filter':self.admin_space_filter.currentData()}
         elif self._view[0]=='modeling' and self.modeling_panel is not None:
@@ -175,7 +179,7 @@ class MainWindow(QMainWindow):
         while self._history:
             target=self._history.pop();self._restoring=True
             try:
-                {'home':self.home,'dashboard':self.dashboard,'admin':self.administration,'modeling':self.modeling}.get(target[0],lambda:self.open_process(target[1]))()
+                {'home':self.home,'dashboard':self.dashboard,'admin':self.administration,'modeling':self.modeling,'quality':self.quality_registry}.get(target[0],lambda:self.open_process(target[1]))()
                 return
             except Error as exc:
                 if exc.status not in (403,404):raise
@@ -187,18 +191,19 @@ class MainWindow(QMainWindow):
     def page(self,nav='home'):
         self._tabs=None
         self.quality_panel=None
+        self.document_register_panel=None
         self.modeling_panel=None
         self.admin_space_filter=None
         while self.content.count():
             item=self.content.takeAt(0)
             if item.widget():item.widget().hide();item.widget().deleteLater()
-        for b,key in [(self.nav_home,'home'),(self.nav_dash,'dash'),(self.nav_admin,'admin'),(self.nav_modeling,'modeling')]:b.setChecked(nav==key)
+        for b,key in [(self.nav_home,'home'),(self.nav_dash,'dash'),(self.nav_admin,'admin'),(self.nav_modeling,'modeling'),(self.nav_quality,'quality')]:b.setChecked(nav==key)
         page=QWidget();layout=QVBoxLayout(page);layout.setContentsMargins(0,0,0,0);layout.setSpacing(18);self.content.addWidget(page)
         return layout
 
     def heading(self,layout,eyebrow,title,subtitle,controls=()):
         row=QHBoxLayout();texts=QVBoxLayout();texts.setSpacing(5)
-        texts.addWidget(label(eyebrow.upper(),'eyebrow'));texts.addWidget(label(title,'title'));texts.addWidget(label(subtitle,'subtitle',True));row.addLayout(texts,1)
+        texts.addWidget(label(eyebrow.upper(),'eyebrow'));texts.addWidget(label(title,'title',True));texts.addWidget(label(subtitle,'subtitle',True));row.addLayout(texts,1)
         for w in controls:row.addWidget(w)
         layout.addLayout(row)
 
@@ -214,20 +219,32 @@ class MainWindow(QMainWindow):
     def modeling(self):
         if not self.authenticated():return
         state=self.enter_view(('modeling',));layout=self.page('modeling')
-        self.heading(layout,'MODÉLISATION','Conception des diagrammes','Choisissez un espace pour créer ou retrouver ses diagrammes.')
+        self.heading(layout,'MODÉLISATION','Identification des diagrammes','Choisissez un espace pour consulter ou créer ses diagrammes selon vos droits.')
         if 'modeling' not in self.server_features:
-            layout.addWidget(label('Mettez à jour le serveur central pour activer la conception des diagrammes.','note',True));return
+            layout.addWidget(label('Mettez à jour le serveur central pour activer l’identification des diagrammes.','note',True));return
         from modeling_ui import ModelingPanel
         self.modeling_panel=ModelingPanel(self.api,parent=self.centralWidget());layout.addWidget(self.modeling_panel,1)
         pid=state.get('pid');index=self.modeling_panel.spaces.findData(pid)
         if index>0:self.modeling_panel.spaces.setCurrentIndex(index)
+
+    def quality_registry(self):
+        if not self.authenticated():return
+        self.refresh_mail_status()
+        state=self.enter_view(('quality',));layout=self.page('quality')
+        self.heading(layout,'QUALITÉ','Registre qualité','Registre commun à l’entreprise · Consultation et modification ouvertes aux utilisateurs connectés.')
+        if 'global_quality_registry' not in self.server_features:
+            layout.addWidget(label('Mettez à jour le serveur central pour accéder au registre qualité commun.','note',True));return
+        from quality_ui import QualityPanel
+        self.quality_panel=QualityPanel(self.api,None,self)
+        if state.get('quality'):self.quality_panel.restore_state(state['quality'])
+        layout.addWidget(self.quality_panel,1)
 
     def home(self):
         self.refresh_mail_status()
         cards=self.api.request('/cards');state=self.enter_view(('home',));self.cards=cards
         layout=self.page();controls=[button('Actualiser',self.action(self.home))]
         if self.api.user and (self.api.user['admin'] or 'space_creation' in self.server_features):controls.append(button('+ Créer un espace',self.action(self.new_process),True))
-        self.heading(layout,'Vue d’ensemble','Vos espaces de travail','Découvrez les projets et processus de l’entreprise. Les détails sont protégés par vos droits d’accès.',controls)
+        self.heading(layout,'Vue d’ensemble','Vos espaces de travail','Découvrez les projets et processus de l’entreprise. Connectez-vous pour consulter leurs détails.',controls)
         home_cards=[c for c in self.cards if c['kind']!='Sous-processus']
         self.metrics(layout,[(len(home_cards),'espaces','Le catalogue de l’entreprise'),(sum(c['kind']=='Projet' for c in home_cards),'projets','Des objectifs et des échéances'),(sum(c['kind']!='Projet' for c in home_cards),'processus','Qualité et amélioration continue')])
         filters=QHBoxLayout();self.search=QLineEdit();self.search.setPlaceholderText('Rechercher un espace ou un coordinateur…')
@@ -306,18 +323,25 @@ class MainWindow(QMainWindow):
         tasks=detail['tasks'];p=detail['process']
         if self.tid not in {t['id'] for t in tasks}:self.tid=tasks[0]['id'] if tasks else None
         layout=self.page();controls=[button('← Accueil',self.action(self.home)),button('Actualiser',self.action(self.open_process,pid))]
-        if detail['manager']:controls.append(button('+ Nouvelle tâche',self.action(self.edit_task,None),True))
+        if detail.get('can_manage',detail['manager']) and 'archives' in self.server_features:
+            block=QWidget();block_layout=QVBoxLayout(block);block_layout.setContentsMargins(0,0,0,0)
+            navigation=QHBoxLayout();navigation.addStretch()
+            for widget in controls:navigation.addWidget(widget)
+            block_layout.addLayout(navigation)
+            management=QHBoxLayout()
+            if not p.get('archived'):management.addWidget(button('Modifier l’espace',self.action(self.edit_process)))
+            management.addWidget(button('Restaurer l’espace' if p.get('archived') else 'Archiver l’espace',self.action(self.archive_process,not bool(p.get('archived')))))
+            management.addWidget(button('Supprimer l’espace',self.action(self.delete_process)))
+            block_layout.addLayout(management);controls=[block]
         self.heading(layout,space_kind_label(p['kind']),p['title'],p['description'],controls)
         self.process_metrics=self.metrics(layout,[(f"{sum(t['status']=='Terminée' for t in tasks)}/{len(tasks)}",'tâches terminées','Suivi de la réalisation'),
                              (sum(late(t) for t in tasks),'en retard','Échéance dépassée, hors annulation'),
                              (sum(t['required_doc'] and not t.get('available_doc_count',t['doc_count']) and t['status']!='Annulée' for t in tasks),'documents attendus','Tâches sans justificatif requis')])
-        tabs=QTabWidget();planning=QWidget();pl=QVBoxLayout(planning);pl.setContentsMargins(12,12,12,12)
+        tabs=QTabWidget();planning_page=QWidget();planning_page_layout=QVBoxLayout(planning_page);planning_page_layout.setContentsMargins(0,0,0,0)
+        planning=QWidget();pl=QVBoxLayout(planning);pl.setContentsMargins(12,12,12,12)
         actions=QHBoxLayout();self.include_archives=QCheckBox('Inclure les tâches archivées');self.include_archives.setChecked(bool(archive));self.include_archives.setEnabled('archives' in self.server_features);actions.addWidget(self.include_archives);actions.addStretch()
-        if detail.get('can_manage',detail['manager']) and 'archives' in self.server_features:
-            if not p.get('archived'):actions.addWidget(button('Modifier l’espace',self.action(self.edit_process)))
-            actions.addWidget(button('Restaurer l’espace' if p.get('archived') else 'Archiver l’espace',self.action(self.archive_process,not bool(p.get('archived')))))
-            actions.addWidget(button('Supprimer l’espace',self.action(self.delete_process)))
-        pl.addLayout(actions)
+        if detail['manager']:actions.addWidget(button('+ Nouvelle tâche',self.action(self.edit_task,None),True))
+        actions.setContentsMargins(12,12,12,0);planning_page_layout.addLayout(actions)
         if p.get('archived'):pl.addWidget(label('ESPACE ARCHIVÉ · Consultation de l’historique et des documents en lecture seule.','note',True))
         legend=QHBoxLayout();legend.addWidget(label('PLANNING GANTT','eyebrow'))
         self.export_pdf_button=button('Exporter en PDF',self.action(self.export_planning_pdf));legend.addWidget(self.export_pdf_button)
@@ -344,10 +368,11 @@ class MainWindow(QMainWindow):
         pl.addWidget(splitter,1);pl.addWidget(label('Cliquez sur une tâche pour ses documents. Double-cliquez pour sa fiche. Trait orange : aujourd’hui.','subtitle'))
         planning.setMinimumHeight(560)
         self.planning_scroll=QScrollArea();self.planning_scroll.setWidgetResizable(True);self.planning_scroll.setWidget(planning)
-        tabs.addTab(self.planning_scroll,'Planning et documents')
+        planning_page_layout.addWidget(self.planning_scroll,1)
+        tabs.addTab(planning_page,'Planning et documents')
         team=QWidget();tl=QVBoxLayout(team);tl.setContentsMargins(18,18,18,18);tr=QHBoxLayout()
         caption=space_caption(p) if 'space_details' in self.server_features else ''
-        tr.addWidget(label((caption+'\n' if caption else '')+'Les droits sont propres à cet espace, y compris pour ses sous-processus.','subtitle',True),1)
+        tr.addWidget(label((caption+'\n' if caption else '')+'Consultation ouverte aux utilisateurs connectés. Les droits d’écriture sont propres à cet espace.','subtitle',True),1)
         if detail['manager']:tr.addWidget(button('Gérer les membres',self.action(self.manage_members),True))
         tl.addLayout(tr);tl.addWidget(table(['Nom','Adresse mail','Rôle dans cet espace'],[(m['name'],m['email'],'Coordinateur' if m['id']==p['owner_id'] else 'Collaborateur') for m in detail['members']]),1)
         tabs.addTab(team,f"Équipe ({len(detail['members'])})")
@@ -363,19 +388,19 @@ class MainWindow(QMainWindow):
         if not children:sub_layout.insertWidget(0,label('Aucun sous-espace dans cet espace.','subtitle'))
         tabs.addTab(subspaces,f'Sous-espaces ({len(children)})')
         tabs.addTab(table(['Date','Auteur','Action'],[(moment(a['created']),a['author'],a['action']) for a in detail['audit']]),'Historique')
-        if 'quality_registry' in self.server_features:
-            from quality_ui import QualityPanel
-            self.quality_panel=QualityPanel(self.api,pid,self)
-            self.quality_panel.changed.connect(self.action(self.refresh_document_links))
-            if state.get('quality'):self.quality_panel.restore_state(state['quality'])
-            tabs.addTab(self.quality_panel,'Registre qualité')
+        if 'global_quality_registry' in self.server_features:
+            from document_register_ui import DocumentRegisterPanel
+            self.document_register_panel=DocumentRegisterPanel(self.api,pid,self)
+            self.document_register_panel.changed.connect(self.action(self.refresh_document_links))
+            if state.get('register'):self.document_register_panel.restore_state(state['register'])
+            tabs.addTab(self.document_register_panel,'Registre documentaire')
         else:
             quality_notice=QWidget();quality_layout=QVBoxLayout(quality_notice)
-            quality_layout.addWidget(label('Le serveur central doit être mis à jour pour activer le registre documentaire qualité.','note',True))
-            quality_layout.addStretch();tabs.addTab(quality_notice,'Registre qualité')
+            quality_layout.addWidget(label('Mettez à jour le serveur central pour activer le registre documentaire de cet espace.','note',True))
+            quality_layout.addStretch();tabs.addTab(quality_notice,'Registre documentaire')
         if 'modeling' in self.server_features:
             from modeling_ui import ModelingPanel
-            tabs.addTab(ModelingPanel(self.api,pid,self),'Conception')
+            tabs.addTab(ModelingPanel(self.api,pid,self),'Identification')
         layout.addWidget(tabs,1);self.restore_tab(tabs,state)
         if state.get('calendar'):self.gantt.restore_state(state['calendar'])
         focused=next((t for t in tasks if t['id']==focus_tid),None)
@@ -400,7 +425,7 @@ class MainWindow(QMainWindow):
         if self.detail is None:return
         self.tid=tid;self.gantt.active=tid;self.gantt.update();t=next((t for t in self.detail['tasks'] if t['id']==tid),None)
         self.edit_button.setEnabled(bool(t));self.comment_button.setEnabled(bool(t))
-        editable=bool(t and not t.get('archived') and not self.detail['process'].get('archived'))
+        editable=bool(t and not t.get('archived') and self.detail.get('can_write',not self.detail['process'].get('archived')))
         self.upload_button.setEnabled(bool('registry_task_links' in self.server_features and editable and self.api.user and (self.detail['manager'] or t['assignee']==self.api.user['id'])))
         if self.archive_task_button:
             self.archive_task_button.setEnabled(bool(t and not self.detail['process'].get('archived')))
@@ -516,7 +541,7 @@ class MainWindow(QMainWindow):
             for i in range(choices.count()):choices.item(i).setHidden(value.casefold() not in choices.item(i).text().casefold())
         search.textChanged.connect(filter_docs)
         dialog.form.addRow(search);dialog.form.addRow(choices)
-        if not snapshot['documents']:dialog.form.addRow(label('Créez d’abord une fiche dans l’onglet Registre qualité.','subtitle',True))
+        if not snapshot['documents']:dialog.form.addRow(label('Ajoutez d’abord un document dans l’onglet Registre documentaire de cet espace.','subtitle',True))
         def save():
             try:
                 from quality_ui import checked_ids
@@ -561,7 +586,7 @@ class MainWindow(QMainWindow):
         d.form.addRow(listing);entry=QTextEdit();entry.setPlaceholderText('Votre commentaire…');entry.setMaximumHeight(90);d.form.addRow(entry)
         d.buttons.button(QDialogButtonBox.Save).setText('Publier')
         task=next(t for t in self.detail['tasks'] if t['id']==self.tid)
-        if task.get('archived') or self.detail['process'].get('archived'):
+        if task.get('archived') or not self.detail.get('can_write',not self.detail['process'].get('archived')):
             entry.setEnabled(False);d.buttons.button(QDialogButtonBox.Save).hide()
         def publish():self.api.request(f'/tasks/{self.tid}/comments',{'body':entry.toPlainText()});d.accept()
         self.save_form(d,publish)

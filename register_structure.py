@@ -118,8 +118,14 @@ class RegisterStore:
         return self.store.quality._access(c, token, pid, write, manage)
 
     def _layout(self, c, pid):
-        row = c.execute('SELECT * FROM register_layout WHERE pid=?', (pid,)).fetchone()
+        row = c.execute('SELECT * FROM register_layout WHERE pid IS ?', (pid,)).fetchone()
         return dict(version=row['version'], sheets=json.loads(row['data'])) if row else default_layout()
+
+    @staticmethod
+    def _write_layout(c, pid, version, sheets):
+        data = json.dumps(sheets, ensure_ascii=False)
+        if not c.execute('UPDATE register_layout SET version=?,data=? WHERE pid IS ?', (version,data,pid)).rowcount:
+            c.execute('INSERT INTO register_layout(pid,version,data) VALUES(?,?,?)', (pid,version,data))
 
     @staticmethod
     def _version(data, current, key='version'):
@@ -135,28 +141,28 @@ class RegisterStore:
     def _rows(self, c, pid):
         return [dict(id=r['id'], sheet_id=r['sheet_id'], version=r['version'],
                      values=json.loads(r['values_json'])) for r in c.execute(
-                         'SELECT * FROM register_rows WHERE pid=? ORDER BY rowid', (pid,))]
+                         'SELECT * FROM register_rows WHERE pid IS ? ORDER BY rowid', (pid,))]
 
     def snapshot(self, token, pid):
         with self.store.connect() as c:
             c.execute('BEGIN')
-            _, p, manager = self._access(c, token, pid)
+            user, p, manager = self._access(c, token, pid)
             layout = self._layout(c, pid)
             rows = self._rows(c, pid)
             layout['sheets'] = self._resolved(layout['sheets'], rows)
             native = {str(r['did']): json.loads(r['values_json']) for r in c.execute(
-                'SELECT v.* FROM register_native_values v JOIN quality_documents d ON d.id=v.did WHERE d.pid=?', (pid,))}
+                'SELECT v.* FROM register_native_values v JOIN quality_documents d ON d.id=v.did WHERE (? IS NULL OR d.pid=?)', (pid,pid))}
             abbreviated = json.dumps('Contenu volumineux conservé dans le journal de la base.', ensure_ascii=False)
             changes = [dict(r) for r in c.execute('''SELECT id,pid,actor_id,actor_name,created_at,action,sheet_id,row_id,column_id,
                 CASE WHEN length(old_json)<=16000 THEN old_json ELSE ? END AS old_json,
                 CASE WHEN length(new_json)<=16000 THEN new_json ELSE ? END AS new_json
-                FROM register_changes WHERE pid=? ORDER BY id DESC LIMIT 500''', (abbreviated, abbreviated, pid))]
+                FROM register_changes WHERE (? IS NULL OR pid=?) ORDER BY id DESC LIMIT 500''', (abbreviated, abbreviated, pid,pid))]
             for change in changes:
                 for key in ('old', 'new'):
                     raw = change.pop(key + '_json')
                     change[key] = json.loads(raw)
             return dict(layout=layout, rows=rows, native_values=native, changes=changes,
-                        can_edit=not bool(p['archived']), can_manage=manager and not bool(p['archived']))
+                        can_edit=not p['archived'] and (pid is None or self.store.can_write(c,user,p)), can_manage=manager and not bool(p['archived']))
 
     @staticmethod
     def _resolved(sheets, rows):
@@ -275,11 +281,10 @@ class RegisterStore:
             for row in self._rows(c, pid):
                 for cid, value in row['values'].items():
                     cell_value(value, lookup[row['sheet_id']][cid], value)
-            for row in c.execute('SELECT v.* FROM register_native_values v JOIN quality_documents d ON d.id=v.did WHERE d.pid=?', (pid,)):
+            for row in c.execute('SELECT v.* FROM register_native_values v JOIN quality_documents d ON d.id=v.did WHERE (? IS NULL OR d.pid=?)', (pid,pid)):
                 for cid, value in json.loads(row['values_json']).items():
                     cell_value(value, lookup['native-master'][cid], value)
-            c.execute('INSERT INTO register_layout VALUES(?,?,?) ON CONFLICT(pid) DO UPDATE SET version=excluded.version,data=excluded.data',
-                      (pid, old['version'] + 1, json.dumps(sheets, ensure_ascii=False)))
+            self._write_layout(c, pid, old['version'] + 1, sheets)
             self._log(c, user, pid, 'Structure modifiée', old=old['sheets'], new=sheets)
             self.store.audit(c, user['id'], pid, 'Structure du registre qualité modifiée')
             return dict(ok=True, version=old['version'] + 1)
@@ -316,8 +321,7 @@ class RegisterStore:
                 values = {cid: cell_value(v, lookup[row['sheet_id']][cid], v) for cid, v in values.items()}
                 c.execute('INSERT INTO register_rows VALUES(?,?,?,?,?,?)',
                           (rid, pid, row['sheet_id'], 1, json.dumps(values, ensure_ascii=False), stamp()))
-            c.execute('INSERT INTO register_layout VALUES(?,?,?) ON CONFLICT(pid) DO UPDATE SET version=excluded.version,data=excluded.data',
-                      (pid, old['version'] + 1, json.dumps(sheets, ensure_ascii=False)))
+            self._write_layout(c, pid, old['version'] + 1, sheets)
             self._log(c, user, pid, 'Classeur importé', new=dict(sheets=incoming, rows=rows))
             self.store.audit(c, user['id'], pid, f'Import du registre : {len(incoming)} feuilles, {len(rows)} lignes libres')
             return dict(ok=True, version=old['version'] + 1, sheets_imported=len(incoming), rows_imported=len(rows))
@@ -336,7 +340,7 @@ class RegisterStore:
             old = next((r for r in rows if r['id'] == rid and r['sheet_id'] == sid), None) if rid else None
             if sheet['kind'] == 'history':
                 match = re.fullmatch(r'history-([1-9][0-9]*)', rid or '')
-                if not match or not c.execute('SELECT 1 FROM quality_history WHERE id=? AND pid=?', (int(match[1]), pid)).fetchone():
+                if not match or not c.execute('SELECT 1 FROM quality_history WHERE id=? AND (? IS NULL OR pid=?)', (int(match[1]), pid,pid)).fetchone():
                     raise Error('Ligne historique introuvable.', 404)
                 if old is None:
                     self._version(data, 0)

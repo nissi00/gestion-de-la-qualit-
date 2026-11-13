@@ -208,22 +208,31 @@ class QualityStore:
             for table in ('quality_documents', 'quality_history'):
                 if 'verifier' not in {row['name'] for row in c.execute(f'PRAGMA table_info({table})')}:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN verifier TEXT NOT NULL DEFAULT ''")
+            if 'review_months_override' not in {row['name'] for row in c.execute('PRAGMA table_info(quality_documents)')}:
+                c.execute('ALTER TABLE quality_documents ADD COLUMN review_months_override INTEGER')
 
     def _access(self, c, token, pid, write=False, manage=False):
-        _integer(pid, 'pid')
         u = self.store.user(c, token)
-        p, manager = self.store.access(c, u, pid, manage)
+        if pid is None:
+            return u, dict(id=None, title='Registre qualité', archived=0), True
+        _integer(pid, 'pid')
+        p, manager = self.store.access(c, u, pid, manage, write=write)
         if write and p['archived']:
             raise Error('Cet espace est archivé. Restaurez-le avant de le modifier.', 409)
         return u, p, manager
 
     def _get_settings(self, c, pid):
-        row = c.execute('SELECT data FROM quality_settings WHERE pid=?', (pid,)).fetchone()
-        return json.loads(row['data']) if row else default_settings()
+        row = c.execute('SELECT data FROM quality_settings WHERE pid IS ?', (pid,)).fetchone()
+        if row:
+            return json.loads(row['data'])
+        if pid is None:
+            from registry_migration import merge_settings
+            return merge_settings(json.loads(r['data']) for r in c.execute('SELECT data FROM quality_settings ORDER BY pid'))
+        return default_settings()
 
     def _document(self, c, pid, did):
         _integer(did, 'id')
-        row = c.execute('SELECT * FROM quality_documents WHERE id=? AND pid=?', (did, pid)).fetchone()
+        row = c.execute('SELECT * FROM quality_documents WHERE id=? AND (? IS NULL OR pid=?)', (did, pid, pid)).fetchone()
         if not row:
             raise Error('Fiche documentaire introuvable dans cet espace.', 404)
         return dict(row)
@@ -242,6 +251,8 @@ class QualityStore:
         return [r[0] for r in c.execute('SELECT tid FROM quality_task_links WHERE did=? ORDER BY tid', (did,))]
 
     def _replace_tasks(self, c, user, pid, did, values):
+        if pid is None:
+            pid = self._document(c, None, did)['pid']
         desired, existing = self._ids(values), set(self._task_ids(c, did))
         # Ne contrôle que les changements : les liens de tâches archivées restent consultables.
         for tid in desired ^ existing:
@@ -288,6 +299,36 @@ class QualityStore:
             from shared_files import shared_path
             return {'id': did, 'reference': doc['reference'], 'location': shared_path(doc['location'])}
 
+    def document_register(self, token, pid):
+        with self.store.connect() as c:
+            user, space, _ = self._access(c, token, pid)
+            can_edit = not space['archived'] and self.store.can_write(c,user,space)
+        snapshot = self.snapshot(token, None)
+        snapshot['documents'] = [d for d in snapshot['documents'] if d['pid'] == pid]
+        snapshot['process'], snapshot['can_edit'] = space, can_edit
+        snapshot['structure'] = self.store.register.snapshot(token, None)
+        return snapshot
+
+    def assign_documents(self, token, pid, data):
+        _integer(pid, 'pid')
+        data = _object(data)
+        desired = self._ids(data.get('document_ids'))
+        with self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            user, _, _ = self._access(c, token, pid, write=True)
+            documents = [self._document(c, None, did) for did in sorted(desired)]
+            for doc in documents:
+                if doc['pid'] is not None and doc['pid'] != pid:
+                    raise Error('Ce document est déjà affecté à un autre espace et ne peut pas être réutilisé.', 409)
+            added = []
+            for doc in documents:
+                if doc['pid'] is None:
+                    c.execute('UPDATE quality_documents SET pid=?,version=version+1,updated_at=? WHERE id=?',
+                              (pid, stamp(), doc['id']))
+                    self.store.audit(c,user['id'],pid,'Ajout au registre documentaire : '+doc['reference'])
+                    added.append(doc['id'])
+            return dict(ok=True, added=added)
+
     def _metadata(self, data, settings, old=None):
         data = _object(data)
         values = {key: data.get(key, old[key] if old else ('En rédaction' if key == 'status' else ''))
@@ -328,7 +369,8 @@ class QualityStore:
         result['review_date'], result['review_alert'] = '', ''
         if doc['status'] in ('En vigueur', 'A réviser') and doc['effect_date']:
             original = date.fromisoformat(doc['effect_date'])
-            offset = original.year * 12 + original.month - 1 + settings['review_months']
+            months = doc.get('review_months_override')
+            offset = original.year * 12 + original.month - 1 + (months if months is not None else settings['review_months'])
             year, month = divmod(offset, 12)
             month += 1
             if year > 9999:
@@ -348,7 +390,7 @@ class QualityStore:
         reference, kind, process, n = _parse_reference(reference)
         row = c.execute('SELECT * FROM quality_references WHERE reference=?', (reference,)).fetchone()
         if row:
-            if row['pid'] != pid or (row['document_id'] is not None and did is not None and row['document_id'] != did):
+            if (pid is not None and row['pid'] != pid) or (row['document_id'] is not None and did is not None and row['document_id'] != did):
                 raise Error('Cette référence est déjà réservée dans l’entreprise.', 409)
             if did is not None and row['document_id'] is None:
                 c.execute('UPDATE quality_references SET document_id=? WHERE reference=?', (did, reference))
@@ -386,16 +428,17 @@ class QualityStore:
             u, p, manager = self._access(c, token, pid)
             settings = self._get_settings(c, pid)
             docs = [self._render(dict(row), settings) for row in c.execute(
-                'SELECT * FROM quality_documents WHERE pid=? ORDER BY reference,id', (pid,))]
+                'SELECT * FROM quality_documents WHERE (? IS NULL OR pid=?) ORDER BY reference,id', (pid, pid))]
             for doc in docs:
                 doc['task_ids'] = self._task_ids(c, doc['id'])
             tasks = [dict(row) for row in c.execute(
-                'SELECT id,title,assignee,archived,version FROM tasks WHERE pid=? ORDER BY start,id', (pid,))]
+                'SELECT id,pid,title,assignee,archived,version FROM tasks WHERE (? IS NULL OR pid=?) ORDER BY start,id', (pid, pid))]
             for task in tasks:
-                task['can_link'] = not p['archived'] and not task['archived'] and (manager or task['assignee'] == u['id'])
+                space, task_manager = self.store.access(c, u, task['pid'])
+                task['can_link'] = not space['archived'] and not task['archived'] and self.store.can_write(c,u,space) and (task_manager or task['assignee'] == u['id'])
             titles = {doc['id']: doc['title'] for doc in docs}
             history = []
-            for row in c.execute('SELECT * FROM quality_history WHERE pid=? ORDER BY id DESC', (pid,)):
+            for row in c.execute('SELECT * FROM quality_history WHERE (? IS NULL OR pid=?) ORDER BY id DESC', (pid, pid)):
                 item = dict(row)
                 item['old_snapshot'] = json.loads(item['old_snapshot'])
                 item['title'] = titles.get(item['document_id']) or item['title']
@@ -409,7 +452,7 @@ class QualityStore:
                     n = self._next(c, kind['code'], process['code'])
                     numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
                                         reference=_reference(kind['code'], process['code'], n)))
-            return {'process': p, 'can_edit': not bool(p['archived']), 'can_manage': bool(manager),
+            return {'process': p, 'can_edit': not bool(p['archived']) and (pid is None or self.store.can_write(c,u,p)), 'can_manage': bool(manager),
                     'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping','document_names'], 'history': history, 'settings': settings, 'next_numbers': numbers,
                     'stats': {'total': len(docs), 'by_status': by_status,
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
@@ -514,9 +557,11 @@ class QualityStore:
             return {'ok': True, 'id': did, 'reference': old['reference'], 'version': doc['version'], 'document': doc}
 
     def _save_settings(self, c, pid, settings):
-        c.execute('''INSERT INTO quality_settings(pid,data,updated_at) VALUES(?,?,?)
-                     ON CONFLICT(pid) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at''',
-                  (pid, json.dumps(settings, ensure_ascii=False), stamp()))
+        if pid is None and self._get_settings(c,None)['review_months'] != settings['review_months']:
+            c.execute('UPDATE quality_documents SET review_months_override=NULL WHERE review_months_override IS NOT NULL')
+        values = json.dumps(settings, ensure_ascii=False), stamp()
+        if not c.execute('UPDATE quality_settings SET data=?,updated_at=? WHERE pid IS ?', (*values,pid)).rowcount:
+            c.execute('INSERT INTO quality_settings(pid,data,updated_at) VALUES(?,?,?)', (pid,*values))
 
     def save_settings(self, token, pid, data):
         with self.store.connect() as c:
@@ -526,16 +571,16 @@ class QualityStore:
             catalogs = settings['catalogs']
             for key, column in (('types', 'doc_type'), ('processes', 'process_code')):
                 allowed = {row['code'] for row in catalogs[key]}
-                used = {row[0] for row in c.execute(f'SELECT DISTINCT {column} FROM quality_references WHERE pid=?', (pid,))}
+                used = {row[0] for row in c.execute(f'SELECT DISTINCT {column} FROM quality_references WHERE (? IS NULL OR pid=?)', (pid,pid))}
                 if not used <= allowed:
                     raise Error('Impossible de supprimer un code déjà utilisé dans le registre.', 409)
-            classes = {r[0] for r in c.execute("SELECT DISTINCT classification FROM quality_documents WHERE pid=? AND classification<>''", (pid,))}
+            classes = {r[0] for r in c.execute("SELECT DISTINCT classification FROM quality_documents WHERE (? IS NULL OR pid=?) AND classification<>''", (pid,pid))}
             if not classes <= set(catalogs['classifications']):
                 raise Error('Impossible de supprimer un classement déjà utilisé dans le registre.', 409)
-            reasons = {r[0] for r in c.execute("SELECT DISTINCT reason FROM quality_history WHERE pid=? AND reason<>''", (pid,))}
+            reasons = {r[0] for r in c.execute("SELECT DISTINCT reason FROM quality_history WHERE (? IS NULL OR pid=?) AND reason<>''", (pid,pid))}
             if not reasons <= set(catalogs['reasons']):
                 raise Error('Impossible de supprimer un motif déjà utilisé dans l’historique.', 409)
-            for row in c.execute('SELECT * FROM quality_documents WHERE pid=?', (pid,)):
+            for row in c.execute('SELECT * FROM quality_documents WHERE (? IS NULL OR pid=?)', (pid,pid)):
                 self._render(dict(row), settings)
             self._save_settings(c, pid, settings)
             self.store.audit(c, u['id'], pid, 'Mise à jour des paramètres du registre documentaire')
@@ -552,11 +597,11 @@ class QualityStore:
         data = _object(data)
         if not append:
             for table in ('quality_documents', 'quality_history', 'quality_references'):
-                if c.execute(f'SELECT 1 FROM {table} WHERE pid=? LIMIT 1', (pid,)).fetchone():
+                if c.execute(f'SELECT 1 FROM {table} WHERE (? IS NULL OR pid=?) LIMIT 1', (pid,pid)).fetchone():
                     raise Error('L’import exige un registre documentaire vide et ne remplace aucune donnée.', 409)
         settings = _settings(data.get('settings'))
-        if append and (c.execute('SELECT 1 FROM quality_settings WHERE pid=?', (pid,)).fetchone() or
-                       c.execute('SELECT 1 FROM quality_documents WHERE pid=?', (pid,)).fetchone()):
+        if append and (c.execute('SELECT 1 FROM quality_settings WHERE pid IS ?', (pid,)).fetchone() or
+                       c.execute('SELECT 1 FROM quality_documents WHERE (? IS NULL OR pid=?)', (pid,pid)).fetchone()):
             current = self._get_settings(c, pid)
             for key in ('types', 'processes'):
                 codes = {r['code'] for r in current['catalogs'][key]}
@@ -602,7 +647,7 @@ class QualityStore:
             history.append(row)
         # Les écritures suivantes restent dans la même transaction : tout conflit annule l’import.
         self._save_settings(c, pid, settings)
-        links = {r['reference']: r['id'] for r in c.execute('SELECT id,reference FROM quality_documents WHERE pid=?', (pid,))}
+        links = {r['reference']: r['id'] for r in c.execute('SELECT id,reference FROM quality_documents WHERE (? IS NULL OR pid=?)', (pid,pid))}
         now = stamp()
         imported, kept = 0, 0
         for doc in docs:
@@ -622,7 +667,7 @@ class QualityStore:
         history_fields = ('reference', 'old_reference', 'title', 'indice', 'effect_date', 'nature', 'reason', 'writer', 'verifier', 'approver')
         previous = {}
         if append:
-            for row in c.execute('SELECT * FROM quality_history WHERE pid=? ORDER BY id', (pid,)):
+            for row in c.execute('SELECT * FROM quality_history WHERE (? IS NULL OR pid=?) ORDER BY id', (pid,pid)):
                 previous.setdefault(tuple(row[k] for k in history_fields), []).append(row['id'])
         history_links, history_added, occurrences = [], 0, {}
         for row in history:

@@ -233,12 +233,11 @@ def apply_import(register, token, pid, data):
             raise Error('Limite de lignes ou cellules du registre dépassée.')
         for row in all_rows:
             for cid,value in row['values'].items(): cell_value(value,lookup[row['sheet_id']][cid],value)
-        for row in c.execute('SELECT v.* FROM register_native_values v JOIN quality_documents d ON d.id=v.did WHERE d.pid=?',(pid,)):
+        for row in c.execute('SELECT v.* FROM register_native_values v JOIN quality_documents d ON d.id=v.did WHERE (? IS NULL OR d.pid=?)',(pid,pid)):
             for cid,value in json.loads(row['values_json']).items(): cell_value(value,lookup['native-master'][cid],value)
         # Une nouvelle colonne doit aussi rester compatible avec les valeurs
         # présentes avant l’import. Les anciennes définitions ne sont pas retirées.
-        c.execute('INSERT INTO register_layout VALUES(?,?,?) ON CONFLICT(pid) DO UPDATE SET version=excluded.version,data=excluded.data',
-                  (pid,old['version']+1,json.dumps(sheets,ensure_ascii=False)))
+        register._write_layout(c,pid,old['version']+1,sheets)
         register._log(c,user,pid,'Import comparatif',new=dict(layout=sheets,rows=rows,native=native))
         register.store.audit(c,user['id'],pid,'Import comparatif du registre : mappage du modèle et ajout des compléments')
         result.pop('document_ids',None); result.pop('history_ids',None)
@@ -264,7 +263,7 @@ def _import_extra_values(register, c, user, pid, lookup, data, result):
                 entity=ids[identity]; rid='history-'+str(entity)
                 occupied=c.execute('SELECT pid,sheet_id FROM register_rows WHERE id=?',(rid,)).fetchone()
                 if occupied and (occupied['pid']!=pid or occupied['sheet_id']!=sid): raise Error('Identifiant historique déjà utilisé.',409)
-                current=c.execute('SELECT values_json FROM register_rows WHERE id=? AND pid=?',(rid,pid)).fetchone()
+                current=c.execute('SELECT values_json FROM register_rows WHERE id=? AND pid IS ?',(rid,pid)).fetchone()
             old=json.loads(current['values_json']) if current else {}; merged=dict(old)
             for cid,value in record['values'].items():
                 col=lookup[sid].get(cid)

@@ -467,7 +467,7 @@ class QualityServerUITests(unittest.TestCase):
         self.api.login('compte-fictif', 'Test-fictif-2026!')
         self.window = MainWindow(self.api)
         self.window.show()
-        self.window.open_process(1)
+        self.window.quality_registry()
         self.events()
 
     def tearDown(self):
@@ -503,7 +503,7 @@ class QualityServerUITests(unittest.TestCase):
     def test_real_mainwindow_creates_edits_revises_restores_and_handles_expired_session(self):
         window = self.window
         registry = window.quality_panel
-        window._tabs.setCurrentWidget(registry)
+        window.nav_quality.setChecked(True)
         def create(form):
             self.assertIsInstance(form, DocumentForm)
             form.doc_type.setCurrentIndex(form.doc_type.findData('PR'))
@@ -538,7 +538,7 @@ class QualityServerUITests(unittest.TestCase):
             form.reason.setCurrentText('Révision')
             form.save()
         self.submit_modal(registry.revision_button.click, revise)
-        snapshot = self.api.request('/processes/1/quality')
+        snapshot = self.api.request('/quality')
         self.assertEqual(snapshot['documents'][0]['indice'], 'B')
         self.assertEqual(snapshot['documents'][0]['effect_date'], '2026-11-06')
         self.assertEqual(snapshot['documents'][0]['status'], 'En approbation')
@@ -553,7 +553,7 @@ class QualityServerUITests(unittest.TestCase):
         registry.search.setText('corrigée')
         registry.tabs.setCurrentIndex(2)
         before = registry.get_state()
-        window.open_process(1)
+        window.quality_registry()
         self.events()
         self.assertEqual(window.quality_panel.get_state(), before)
         window.dashboard()

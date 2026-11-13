@@ -105,6 +105,8 @@ class Store:
         self.register = RegisterStore(self)
         from modeling import ModelingStore
         self.modeling = ModelingStore(self)
+        from registry_migration import migrate_registry
+        migrate_registry(self)
 
     @contextmanager
     def connect(self):
@@ -236,15 +238,18 @@ class Store:
             u['must_change_password']=0
             return {'ok':True,'user':u}
 
-    def access(self,c,u,pid,manage=False):
+    def can_write(self,c,u,p):
+        return bool(u['admin'] or p['owner_id']==u['id'] or c.execute(
+            'SELECT 1 FROM members WHERE pid=? AND uid=?',(p['id'],u['id'])).fetchone())
+
+    def access(self,c,u,pid,manage=False,write=False):
         p=c.execute('SELECT * FROM processes WHERE id=?',(pid,)).fetchone()
         if not p:
             raise Error('Espace introuvable.',404)
         manager=bool(u['admin'] or p['owner_id']==u['id'])
-        member=c.execute('SELECT 1 FROM members WHERE pid=? AND uid=?',(pid,u['id'])).fetchone()
-        if not manager and (manage or not member):
+        if (manage and not manager) or (write and not self.can_write(c,u,p)):
             raise Error('Vous n’êtes pas autorisé à accéder à cet espace ou à effectuer cette action.',403)
-        if manage and p['archived']:
+        if (manage or write) and p['archived']:
             raise Error('Cet espace est archivé. Restaurez-le avant de le modifier.',409)
         return dict(p),manager
 
@@ -252,7 +257,7 @@ class Store:
         t=c.execute('SELECT * FROM tasks WHERE id=?',(tid,)).fetchone()
         if not t:
             raise Error('Tâche introuvable.',404)
-        p,manager=self.access(c,u,t['pid'])
+        p,manager=self.access(c,u,t['pid'],write=edit)
         if edit and (p['archived'] or t['archived']):
             raise Error('Cette tâche ou son espace est archivé. Restaurez-le avant de le modifier.',409)
         if edit and not manager and t['assignee']!=u['id']:
@@ -293,7 +298,7 @@ class Store:
                     JOIN tasks t ON t.id=co.tid WHERE t.pid=?'''+task_filter+' ORDER BY co.id DESC',(pid,))]
             audit=[dict(r) for r in c.execute('''SELECT a.action,a.created,COALESCE(u.name,'Système') AS author FROM audit a LEFT JOIN users u ON u.id=a.uid
                     WHERE a.pid=? ORDER BY a.id DESC LIMIT 100''',(pid,))]
-            return dict(process=p,manager=bool(manager and not p['archived']),can_manage=bool(manager),members=members,tasks=tasks,documents=docs,registry_documents=registry_docs,comments=comments,audit=audit)
+            return dict(process=p,manager=bool(manager and not p['archived']),can_manage=bool(manager),can_write=self.can_write(c,u,p) and not p['archived'],members=members,tasks=tasks,documents=docs,registry_documents=registry_docs,comments=comments,audit=audit)
 
     def directory(self,token):
         with self.connect() as c:
@@ -656,7 +661,7 @@ class Store:
             t,manager=self.task_access(c,u,tid)
             if not manager:
                 raise Error('Réservé au coordinateur et à l’administration.',403)
-            p,_=self.access(c,u,t['pid'])
+            p,_=self.access(c,u,t['pid'],write=True)
             if p['archived']:
                 raise Error('Restaurez d’abord l’espace parent.',409)
             if archived and c.execute('SELECT 1 FROM tasks WHERE predecessor=? AND archived=0',(tid,)).fetchone():
@@ -755,7 +760,7 @@ class Store:
             c.execute('BEGIN IMMEDIATE')
             u=self.user(c,token)
             t,_=self.task_access(c,u,tid)
-            p,_=self.access(c,u,t['pid'])
+            p,_=self.access(c,u,t['pid'],write=True)
             if t['archived'] or p['archived']:
                 raise Error('Restaurez la tâche et son espace avant de commenter.',409)
             c.execute('INSERT INTO comments(tid,author,body,created) VALUES(?,?,?,?)',(tid,u['id'],text(data,'body',2000),stamp()))

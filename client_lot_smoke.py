@@ -37,7 +37,7 @@ def run_check(destination):
                 api=Client(f'http://127.0.0.1:{server.server_port}');api.login('admin','Demo-2026!')
                 for i in range(7):
                     api.request('/processes',dict(title='Sous-espace '+str(i),kind='Sous-processus',description='Donnée fictive',owner_id=2,parent_id=1))
-                window=MainWindow(api,True);window.show();window.open_process(1);app.processEvents()
+                window=MainWindow(api,True);window.show();window.quality_registry();app.processEvents()
                 panel=window.quality_panel
                 form=DocumentForm(panel)
                 form.doc_type.setCurrentIndex(form.doc_type.findData('REG'))
@@ -53,6 +53,13 @@ def run_check(destination):
                 assert 'obligatoire' in empty.error.text();assert len(panel.snapshot['documents'])==1
                 QDialog.reject(empty);empty.deleteLater();form.deleteLater()
                 result['required_fields']=True
+                document_id=panel.snapshot['documents'][0]['id']
+                api.request('/processes/1/document-register',dict(document_ids=[document_id]))
+                window.open_process(1);app.processEvents()
+                assert window.document_register_panel.documents_table.rowCount()==1
+                names=[window._tabs.tabText(i) for i in range(window._tabs.count())]
+                assert 'Registre documentaire' in names and 'Identification' in names and 'Registre qualité' not in names
+                result['global_registry']=True
                 window._tabs.setCurrentIndex(2)
                 for width in (1536,1120):
                     window.resize(width,960 if width==1536 else 700)
@@ -78,7 +85,7 @@ def run_check(destination):
                 assert 'S53' in text and 'S01' in text
                 doc.close();delete(doc)
                 result['client_pdf']=True
-                panel=window.quality_panel
+                window.quality_registry();app.processEvents();panel=window.quality_panel
                 panel.copy_document_name(panel.snapshot['documents'][0]['id'])
                 assert app.clipboard().text()=='REG-STR-001_loi_de_france_A'
                 result['copy_name']=True
@@ -92,6 +99,13 @@ def run_check(destination):
                 assert own.result()==QDialog.Accepted,own.error.text()
                 parent=user.request('/processes/'+str(own.saved_id))['process']
                 assert parent['owner_id']==uid
+                assert user.request('/processes/1')['can_write'] is False
+                assert user.request('/quality')['can_edit'] is True
+                result['shared_read']=True
+                try:user.request('/processes/'+str(parent['id'])+'/document-register',dict(document_ids=[document_id]))
+                except Error as error:assert error.status==409
+                else:raise AssertionError('Un document a été réutilisé dans deux espaces.')
+                result['exclusive_assignment']=True
                 child=SpaceForm(user,parent=window,parent_process=parent)
                 assert child.kind.currentData()=='Sous-processus' and child.parent_space.currentData()==parent['id']
                 child.title.setText('Sous-espace personnel fictif');child.desc.setPlainText('Donnée fictive');child.save()

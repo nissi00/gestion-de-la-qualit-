@@ -38,7 +38,7 @@ class QualityAPITests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.api = Client(f'http://127.0.0.1:{self.server.server_port}')
         self.api.login('admin', 'Demo-2026!')
-        self.path = '/processes/1/quality'
+        self.path = '/quality'
 
     def tearDown(self):
         self.server.shutdown()
@@ -64,23 +64,21 @@ class QualityAPITests(unittest.TestCase):
     def test_http_permissions_revocation_and_archive(self):
         outsider = Client(self.api.address)
         outsider.login('claire', 'Demo-2026!')
-        with self.assertRaises(Error) as cm:
-            outsider.request(self.path)
-        self.assertEqual(cm.exception.status, 403)
+        self.assertTrue(outsider.request(self.path)['can_edit'])
         member = Client(self.api.address)
         member.login('bruno', 'Demo-2026!')
-        member.request(self.path + '/documents', document())
-        with self.assertRaises(Error) as cm:
-            member.request(self.path + '/settings', default_settings())
-        self.assertEqual(cm.exception.status, 403)
+        doc = member.request(self.path + '/documents', document())
+        self.api.request('/processes/1/document-register',dict(document_ids=[doc['id']]))
+        member.request(self.path + '/settings', default_settings())
         self.store.reset_password(self.api.token, 3, {'password': 'Provisoire-exemple-2026!'})
         with self.assertRaises(Error) as cm:
             member.request(self.path)
         self.assertEqual(cm.exception.status, 401)
         self.api.request('/processes/1/archive', {'archived': True})
-        self.assertFalse(self.api.request(self.path)['can_edit'])
+        self.assertTrue(self.api.request(self.path)['can_edit'])
+        self.assertFalse(outsider.request('/processes/1/document-register')['can_edit'])
         with self.assertRaises(Error) as cm:
-            self.api.request(self.path + '/documents', document())
+            self.api.request('/processes/1/quality/documents', document())
         self.assertEqual(cm.exception.status, 409)
 
     def test_metadata_import_is_atomic_and_never_overwrites_existing_register(self):
@@ -105,12 +103,13 @@ class QualityAPITests(unittest.TestCase):
     def test_viewing_empty_register_does_not_block_empty_space_deletion(self):
         p = self.store.create_process(self.api.token, dict(title='Espace vierge', kind='Projet',
                     description='Description exemple', owner_id=2, parent_id=None))['id']
-        self.api.request(f'/processes/{p}/quality')
+        self.api.request(f'/processes/{p}/document-register')
         self.api.request(f'/processes/{p}/delete', {})
         self.assertNotIn(p, [row['id'] for row in self.api.request('/cards')])
         p = self.store.create_process(self.api.token, dict(title='Registre conservé', kind='Projet',
                     description='Description exemple', owner_id=2, parent_id=None))['id']
-        self.api.request(f'/processes/{p}/quality/documents', document())
+        doc=self.api.request('/quality/documents', document())
+        self.api.request(f'/processes/{p}/document-register',dict(document_ids=[doc['id']]))
         with self.assertRaises(Error) as cm:
             self.api.request(f'/processes/{p}/delete', {})
         self.assertEqual(cm.exception.status, 409)

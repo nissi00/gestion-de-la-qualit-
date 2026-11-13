@@ -75,9 +75,7 @@ class ModelingStore:
     def spaces(self,token):
         with self.store.connect() as c:
             user=self.store.user(c,token)
-            rows=c.execute('''SELECT p.id,p.title,p.kind,p.archived FROM processes p WHERE ? OR p.owner_id=? OR
-                             EXISTS(SELECT 1 FROM members m WHERE m.pid=p.id AND m.uid=?) ORDER BY p.archived,p.title''',
-                           (user['admin'],user['id'],user['id']))
+            rows=c.execute('SELECT id,title,kind,archived FROM processes ORDER BY archived,title')
             return {'spaces':[dict(row) for row in rows]}
 
     def listing(self,token,pid):
@@ -87,19 +85,19 @@ class ModelingStore:
             rows=c.execute('''SELECT d.id,d.pid,d.name,d.version,d.created_at,d.updated_at,u.name AS updated_by_name,
                              length(CAST(d.xml AS BLOB)) AS size FROM model_diagrams d JOIN users u ON u.id=d.updated_by
                              WHERE d.pid=? ORDER BY d.updated_at DESC,d.id DESC''',(pid,))
-            return {'process':process,'can_edit':not bool(process['archived']),'diagrams':[dict(row) for row in rows]}
+            return {'process':process,'can_edit':not process['archived'] and self.store.can_write(c,user,process),'diagrams':[dict(row) for row in rows]}
 
     def document(self,token,pid,did):
         with self.store.connect() as c:
             user=self.store.user(c,token);process,_=self.store.access(c,user,pid)
             doc=c.execute('SELECT * FROM model_diagrams WHERE pid=? AND id=?',(pid,did)).fetchone()
             if not doc:raise Error('Diagramme introuvable dans cet espace.',404)
-            return {'document':dict(doc),'can_edit':not bool(process['archived'])}
+            return {'document':dict(doc),'can_edit':not process['archived'] and self.store.can_write(c,user,process)}
 
     def save(self,token,pid,data,did=None):
         with self.store.connect() as c:
             c.execute('BEGIN IMMEDIATE')
-            user=self.store.user(c,token);process,_=self.store.access(c,user,pid)
+            user=self.store.user(c,token);process,_=self.store.access(c,user,pid,write=True)
             if process['archived']:raise Error('Cet espace est archivé. Les diagrammes sont en lecture seule.',409)
             if type(data) is not dict or set(data)-{'name','xml','version'}:raise Error('Champs de diagramme invalides.')
             old=None

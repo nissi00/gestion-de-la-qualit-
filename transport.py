@@ -91,8 +91,13 @@ class Handler(BaseHTTPRequestHandler):
             if query and (method!='GET' or (path!='/cards' and not re.fullmatch(r'/processes/\d+',path)) or set(query)!={'archived'} or query['archived']!=['1']):
                 raise Error('Paramètres de consultation invalides.')
             archived=query.get('archived')==['1']
+            legacy_registry = bool(re.match(r'/processes/\d+/quality(?:/|$)', path))
+            if legacy_registry and method == 'POST':
+                with s.connect() as c:
+                    s.user(c,token)
+                raise Error('Le registre qualité est désormais commun. Mettez à jour Tech Process pour le modifier depuis le menu Registre qualité.',409)
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure','register_mapping','document_names','space_creation']}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure','register_mapping','document_names','space_creation','global_quality_registry','shared_space_read']}
             elif path=='/modeling' and method=='GET':
                 result=s.modeling.spaces(token)
             elif (m:=re.fullmatch(r'/processes/(\d+)/diagrams',path)) and method=='GET':
@@ -149,29 +154,33 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.delete_process(token,int(m[1]))
             elif (m:=re.fullmatch(r'/processes/(\d+)/members',path)) and method=='POST':
                 result=s.members(token,int(m[1]),data)
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/structure',path)) and method=='GET':
-                result=s.register.snapshot(token,int(m[1]))
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/structure',path)) and method=='POST':
-                result=s.register.save_layout(token,int(m[1]),data)
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/import-auto',path)) and method=='POST':
+            elif (m:=re.fullmatch(r'/processes/(\d+)/document-register',path)) and method=='GET':
+                result=s.quality.document_register(token,int(m[1]))
+            elif (m:=re.fullmatch(r'/processes/(\d+)/document-register',path)) and method=='POST':
+                result=s.quality.assign_documents(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/structure',path)) and method=='GET':
+                result=s.register.snapshot(token,(int(m[1]) if m[1] else None))
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/structure',path)) and method=='POST':
+                result=s.register.save_layout(token,(int(m[1]) if m[1] else None),data)
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/import-auto',path)) and method=='POST':
                 from register_import import apply_import
-                result=apply_import(s.register,token,int(m[1]),data)
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/workbook',path)) and method=='POST':
-                result=s.register.import_workbook(token,int(m[1]),data)
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/sheets/([A-Za-z0-9_-]+)/rows(?:/([A-Za-z0-9_-]+))?',path)) and method=='POST':
-                result=s.register.save_row(token,int(m[1]),m[2],data,m[3])
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality',path)) and method=='GET':
-                result=s.quality.snapshot(token,int(m[1]))
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/documents',path)) and method=='POST':
-                result=s.quality.save_document(token,int(m[1]),data)
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/documents/(\d+)',path)) and method=='POST':
-                result=s.quality.save_document(token,int(m[1]),data,int(m[2]))
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/documents/(\d+)/revisions',path)) and method=='POST':
-                result=s.quality.revise_document(token,int(m[1]),int(m[2]),data)
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/settings',path)) and method=='POST':
-                result=s.quality.save_settings(token,int(m[1]),data)
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/import',path)) and method=='POST':
-                result=s.quality.import_register(token,int(m[1]),data)
+                result=apply_import(s.register,token,(int(m[1]) if m[1] else None),data)
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/workbook',path)) and method=='POST':
+                result=s.register.import_workbook(token,(int(m[1]) if m[1] else None),data)
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/sheets/([A-Za-z0-9_-]+)/rows(?:/([A-Za-z0-9_-]+))?',path)) and method=='POST':
+                result=s.register.save_row(token,(int(m[1]) if m[1] else None),m[2],data,m[3])
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality',path)) and method=='GET':
+                result=s.quality.snapshot(token,(int(m[1]) if m[1] else None))
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/documents',path)) and method=='POST':
+                result=s.quality.save_document(token,(int(m[1]) if m[1] else None),data)
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/documents/(\d+)',path)) and method=='POST':
+                result=s.quality.save_document(token,(int(m[1]) if m[1] else None),data,int(m[2]))
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/documents/(\d+)/revisions',path)) and method=='POST':
+                result=s.quality.revise_document(token,(int(m[1]) if m[1] else None),int(m[2]),data)
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/settings',path)) and method=='POST':
+                result=s.quality.save_settings(token,(int(m[1]) if m[1] else None),data)
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/import',path)) and method=='POST':
+                result=s.quality.import_register(token,(int(m[1]) if m[1] else None),data)
             elif path=='/tasks' and method=='POST':
                 result=s.save_task(token,data)
             elif (m:=re.fullmatch(r'/tasks/(\d+)',path)) and method=='POST':
@@ -182,8 +191,8 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.delete_task(token,int(m[1]))
             elif (m:=re.fullmatch(r'/tasks/(\d+)/quality-documents',path)) and method=='POST':
                 result=s.quality.link_task(token,int(m[1]),data)
-            elif (m:=re.fullmatch(r'/processes/(\d+)/quality/documents/(\d+)/location',path)) and method=='GET':
-                result=s.quality.location(token,int(m[1]),int(m[2]))
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/documents/(\d+)/location',path)) and method=='GET':
+                result=s.quality.location(token,(int(m[1]) if m[1] else None),int(m[2]))
             elif (m:=re.fullmatch(r'/tasks/(\d+)/documents',path)) and method=='POST':
                 result=s.upload(token,int(m[1]),data)
             elif (m:=re.fullmatch(r'/tasks/(\d+)/comments',path)) and method=='POST':
@@ -192,6 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.download(token,int(m[1]))
             else:
                 raise Error('Adresse inconnue.',404)
+            if legacy_registry and method == 'GET' and isinstance(result,dict):
+                result.update(can_edit=False,can_manage=False)
             self.reply(200,result)
         except Error as exc:
             self.reply(exc.status,{'error':str(exc)})

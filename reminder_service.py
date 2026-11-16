@@ -6,15 +6,8 @@ import secrets
 from datetime import date, datetime
 from core import Error, stamp
 from mailer import MailConfig, GraphMailer, MailError, email, worker_lock
-
-
-PENDING = 'En attente'
-SENDING = 'Envoi en cours'
-ACCEPTED = 'Accepté par Microsoft'
-FAILED = 'Échec'
-UNCERTAIN = 'Incertain'
-CANCELED = 'Annulé'
-OUTLOOK_ACCEPTED = 'Remis à Outlook'
+from task_mail import (PENDING, SENDING, ACCEPTED, FAILED, UNCERTAIN, CANCELED,
+                       OUTLOOK_ACCEPTED, repeat_due, task_record, creation_payload)
 
 
 class ReminderService:
@@ -38,6 +31,9 @@ class ReminderService:
               CREATE INDEX IF NOT EXISTS mail_outbox_pending ON mail_outbox(status,next_attempt);
               CREATE TABLE IF NOT EXISTS outlook_claims(outbox_id INTEGER PRIMARY KEY REFERENCES mail_outbox(id),
                 token TEXT NOT NULL,claimed_at REAL NOT NULL,finished INTEGER NOT NULL DEFAULT 0,result TEXT NOT NULL DEFAULT '');''')
+            if 'kind' not in {row['name'] for row in c.execute('PRAGMA table_info(mail_outbox)')}:
+                c.execute("ALTER TABLE mail_outbox ADD COLUMN kind TEXT NOT NULL DEFAULT 'reminder'")
+            c.execute('CREATE INDEX IF NOT EXISTS mail_outbox_cadence ON mail_outbox(tid,uid,mode,sender,day)')
             if self.guard:
                 # Le verrou interprocessus prouve qu’aucun autre worker n’utilise cette file.
                 c.execute('UPDATE mail_outbox SET status=?,error=?,updated=? WHERE status=?',
@@ -63,7 +59,7 @@ class ReminderService:
                     raise Error('Réservé à l’administration.', 403)
         config = self.config
         if config.mode == 'simulation':
-            return self.store.simulate_reminders(token)
+            return self.store.simulate_reminders(token,now)
         if config.mode not in ('test', 'live') or config.error:
             raise Error(config.error or 'Configuration mail inactive.', 503)
         now = now or datetime.now().astimezone()
@@ -78,7 +74,7 @@ class ReminderService:
               WHERE t.status NOT IN ('Terminée','Annulée') AND t.archived=0 AND p.archived=0 AND u.active=1 AND
               (u.admin=1 OR p.owner_id=u.id OR EXISTS(SELECT 1 FROM members m WHERE m.pid=t.pid AND m.uid=u.id))''').fetchall():
                 days = (date.fromisoformat(t['end']) - now.date()).days
-                if days > t['reminder_days']:
+                if days > t['reminder_days'] or not repeat_due(c,t,today,config):
                     continue
                 original = t['email'].strip()
                 recipient = config.test_recipient if config.mode == 'test' else original
@@ -108,15 +104,28 @@ class ReminderService:
         config = self.config
         t = c.execute('''SELECT t.*,u.email,u.admin,u.active,p.owner_id,p.archived AS process_archived FROM tasks t JOIN users u ON u.id=t.assignee
                          JOIN processes p ON p.id=t.pid WHERE t.id=?''', (row['tid'],)).fetchone()
-        if (not t or not t['active'] or t['archived'] or t['process_archived'] or row['day'] != today or row['mode'] != config.mode or row['sender'] != config.sender
-                or t['status'] in ('Terminée', 'Annulée') or t['assignee'] != row['uid'] or t['end'] != row['due']
-                or t['email'].strip() != row['original_recipient']
-                or (date.fromisoformat(t['end']) - date.fromisoformat(today)).days > t['reminder_days']):
+        if (not t or not t['active'] or t['archived'] or t['process_archived'] or row['mode'] != config.mode or row['sender'] != config.sender
+                or t['status'] in ('Terminée', 'Annulée') or t['assignee'] != row['uid']
+                or t['email'].strip() != row['original_recipient']):
+            return False
+        if row['kind'] != 'creation' and (row['day'] != today or t['end'] != row['due']
+                or (date.fromisoformat(t['end']) - date.fromisoformat(today)).days > t['reminder_days']
+                or not repeat_due(c,t,today,config,row['id'])):
             return False
         if not (t['admin'] or t['owner_id'] == t['assignee'] or c.execute(
                 'SELECT 1 FROM members WHERE pid=? AND uid=?', (t['pid'], t['assignee'])).fetchone()):
             return False
         return row['recipient'] == (config.test_recipient if config.mode == 'test' else t['email'].strip())
+
+    @staticmethod
+    def refresh_creation(c, row, today):
+        if row['kind'] != 'creation':
+            return row
+        task = task_record(c,row['tid'])
+        subject,body = creation_payload(task,row['mode'])
+        c.execute('UPDATE mail_outbox SET due=?,day=?,subject=?,body=? WHERE id=?',
+                  (task['end'],today,subject,body,row['id']))
+        return dict(row,due=task['end'],day=today,subject=subject,body=body)
 
     def dispatch(self, now=None, stopping=None):
         if self.config.mode not in ('test', 'live') or self.config.provider != 'graph' or self.closed:
@@ -127,16 +136,12 @@ class ReminderService:
             supplied_now = now
             now = now or datetime.now().astimezone()
             today, epoch = str(now.date()), now.timestamp()
-            if now.hour < self.config.hour:
-                return
             for _ in range(20):
                 if self.closed or (stopping is not None and stopping.is_set()):
                     break
                 if supplied_now is None:
                     now = datetime.now().astimezone()
                     today, epoch = str(now.date()), now.timestamp()
-                    if now.hour < self.config.hour:
-                        break
                 with self.store.connect() as c:
                     c.execute('BEGIN IMMEDIATE')
                     # Annuler les anciens jours/modes et toute tâche devenue sans objet.
@@ -144,10 +149,12 @@ class ReminderService:
                         if not self.valid(c, row, today):
                             c.execute('UPDATE mail_outbox SET status=?,updated=?,error=? WHERE id=?',
                                       (CANCELED,stamp(),'Rappel devenu sans objet (tâche, date, responsable ou mode modifié).',row['id']))
-                    row = c.execute('SELECT * FROM mail_outbox WHERE status=? AND next_attempt<=? ORDER BY id LIMIT 1',
-                                    (PENDING,epoch)).fetchone()
+                    row = c.execute('''SELECT * FROM mail_outbox WHERE status=? AND next_attempt<=?
+                        AND (kind='creation' OR ?) ORDER BY (kind='creation') DESC,id LIMIT 1''',
+                                    (PENDING,epoch,now.hour>=self.config.hour)).fetchone()
                     if row is None:
                         break
+                    row = self.refresh_creation(c,row,today)
                     c.execute('UPDATE mail_outbox SET status=?,attempts=attempts+1,updated=? WHERE id=?',
                               (SENDING,stamp(),row['id']))
                 # Le claim est durable AVANT le POST. Aucun verrou SQLite pendant le réseau.
@@ -200,11 +207,13 @@ class ReminderService:
                 if not self.valid(c,row,today):
                     c.execute('UPDATE mail_outbox SET status=?,error=?,updated=? WHERE id=?',
                               (CANCELED,'Rappel devenu sans objet avant remise à Outlook.',stamp(),row['id']))
-            if now.hour < self.config.hour or c.execute('SELECT 1 FROM mail_outbox WHERE status=?',(SENDING,)).fetchone():
+            if c.execute('SELECT 1 FROM mail_outbox WHERE status=?',(SENDING,)).fetchone():
                 return {'job':None}
-            row=c.execute('SELECT * FROM mail_outbox WHERE status=? ORDER BY id LIMIT 1',(PENDING,)).fetchone()
+            row=c.execute('''SELECT * FROM mail_outbox WHERE status=? AND (kind='creation' OR ?)
+                ORDER BY (kind='creation') DESC,id LIMIT 1''',(PENDING,now.hour>=self.config.hour)).fetchone()
             if row is None:
                 return {'job':None}
+            row=self.refresh_creation(c,row,today)
             claim=secrets.token_urlsafe(32)
             c.execute('INSERT INTO outlook_claims(outbox_id,token,claimed_at) VALUES(?,?,?)',(row['id'],claim,epoch))
             c.execute('UPDATE mail_outbox SET status=?,attempts=attempts+1,updated=? WHERE id=?',(SENDING,stamp(),row['id']))

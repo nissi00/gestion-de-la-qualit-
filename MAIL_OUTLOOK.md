@@ -32,6 +32,8 @@ Si Windows refuse la création de la tâche, réessayer avec les droits nécessa
 
 ## Suivi et dépannage
 
+Le formulaire des tâches propose **Alerter maintenant** à la création et **Fréquence des relances** en jours. L’alerte initiale peut être traitée avant l’heure habituelle ; les relances ordinaires gardent leur période avant échéance et cette heure de début. La fréquence vaut 1 jour pour les tâches existantes. Voir [LOT_ALERTES_TACHES.md](LOT_ALERTES_TACHES.md) pour les règles de cadence, de reprise et de compatibilité.
+
 - **Remis à Outlook** signifie que `Send()` a accepté le message ; cela ne garantit ni réception ni lecture. Contrôler aussi la boîte d’envoi et les éléments envoyés Outlook.
 - Avant toute réservation, l’agent contrôle le compte Outlook et son état en ligne. Si Outlook est indisponible, les rappels restent en attente et sont revérifiés chaque minute.
 - En cas d’interruption pendant l’envoi, l’état devient **Incertain**. Il n’y a pas de réexpédition automatique de ce mail. Vérifier Outlook avant toute action manuelle.

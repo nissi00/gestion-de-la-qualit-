@@ -91,7 +91,7 @@ class Store:
                 'processes': {'archived': 'INTEGER NOT NULL DEFAULT 0', 'archive_root': 'INTEGER',
                               'project_type': "TEXT NOT NULL DEFAULT 'Interne'", 'case_number': "TEXT NOT NULL DEFAULT ''",
                               'project_start': "TEXT NOT NULL DEFAULT ''", 'process_family': "TEXT NOT NULL DEFAULT ''"},
-                'tasks': {'archived': 'INTEGER NOT NULL DEFAULT 0'},
+                'tasks': {'archived': 'INTEGER NOT NULL DEFAULT 0', 'reminder_interval_days': 'INTEGER NOT NULL DEFAULT 1'},
             }.items():
                 existing = {row['name'] for row in c.execute(f'PRAGMA table_info({table})')}
                 for name, definition in columns.items():
@@ -598,6 +598,9 @@ class Store:
             else:
                 pid=number(data.get('pid'))
                 self.access(c,u,pid,True)
+            alert_now=boolean(data['alert_now']) if 'alert_now' in data else False
+            if old and alert_now:
+                raise Error('« Alerter maintenant » est disponible uniquement à la création de la tâche.')
             title=text(data,'title',200)
             assignee=number(data.get('assignee'))
             if not c.execute('SELECT 1 FROM members m JOIN users u ON u.id=m.uid WHERE m.pid=? AND m.uid=? AND u.active=1',(pid,assignee)).fetchone():
@@ -619,6 +622,9 @@ class Store:
             reminder=number(data.get('reminder_days',3))
             if not 0<=reminder<=365:
                 raise Error('Délai de rappel : entre 0 et 365 jours.')
+            interval=number(data.get('reminder_interval_days',old['reminder_interval_days'] if old else 1))
+            if not 1<=interval<=365:
+                raise Error('Fréquence des relances : entre 1 et 365 jours.')
             pred=data.get('predecessor') or None
             if pred:
                 pred=number(pred)
@@ -641,16 +647,19 @@ class Store:
             required=bool(data.get('required_doc'))
             if required and status=='Terminée' and (not tid or not self._available_documents(c,tid)):
                 raise Error('Associez le document attendu et renseignez son fichier partagé avant de terminer cette tâche.')
-            values=(title,str(data.get('description',''))[:5000],assignee,str(start),str(end),status,progress,required,pred,reminder)
+            values=(title,str(data.get('description',''))[:5000],assignee,str(start),str(end),status,progress,required,pred,reminder,interval)
             if tid:
                 cur=c.execute('''UPDATE tasks SET title=?,description=?,assignee=?,start=?,end=?,status=?,progress=?,required_doc=?,
-                    predecessor=?,reminder_days=?,version=version+1 WHERE id=? AND version=?''',(*values,tid,old['version']))
+                    predecessor=?,reminder_days=?,reminder_interval_days=?,version=version+1 WHERE id=? AND version=?''',(*values,tid,old['version']))
                 if not cur.rowcount:
                     raise Error('La tâche a changé ; actualisez.',409)
             else:
-                tid=c.execute('''INSERT INTO tasks(title,description,assignee,start,end,status,progress,required_doc,predecessor,reminder_days,pid)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?)''',(*values,pid)).lastrowid
-            self.audit(c,u['id'],pid,('Modification' if old else 'Création')+' de la tâche : '+title)
+                tid=c.execute('''INSERT INTO tasks(title,description,assignee,start,end,status,progress,required_doc,predecessor,reminder_days,reminder_interval_days,pid)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',(*values,pid)).lastrowid
+                if alert_now:
+                    from task_mail import queue_creation
+                    queue_creation(self,c,tid)
+            self.audit(c,u['id'],pid,('Modification' if old else 'Création')+' de la tâche : '+title+(' · Alerte initiale demandée' if alert_now else ''))
             return {'id':tid}
 
     def archive_task(self,token,tid,data):
@@ -780,16 +789,17 @@ class Store:
             return self.reminder_service.generate(token)
         return self.simulate_reminders(token)
 
-    def simulate_reminders(self,token=None):
+    def simulate_reminders(self,token=None,now=None):
+        from task_mail import simulation_due
         count=0
-        today=date.today()
+        today=(now or datetime.now().astimezone()).date()
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
             if token is not None and not self.user(c,token)['admin']:
                 raise Error('Réservé à l’administration.',403)
             for t in c.execute("SELECT t.*,u.email FROM tasks t JOIN users u ON u.id=t.assignee JOIN processes p ON p.id=t.pid WHERE t.status NOT IN ('Terminée','Annulée') AND t.archived=0 AND p.archived=0 AND u.active=1").fetchall():
                 days=(date.fromisoformat(t['end'])-today).days
-                if days>t['reminder_days']:
+                if days>t['reminder_days'] or not simulation_due(c,t,str(today)):
                     continue
                 label='Retard' if days<0 else 'Échéance aujourd’hui' if days==0 else 'Échéance proche'
                 dedup=f"{t['id']}:{t['assignee']}:{t['end']}:{today}"

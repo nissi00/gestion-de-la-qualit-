@@ -55,7 +55,7 @@ def main():
     if args.check_installation:
         try:
             import PySide6.QtWidgets
-            import ui, widgets, quality, document_naming, quality_excel, quality_ui, register_structure, register_excel, register_import, register_ui, registry_migration, document_register_ui, space_ui, subspace_cards, branding_ui, planning_pdf, client_planning_pdf, client_export_ui, shared_files, document_maintenance, modeling, modeling_web, modeling_ui
+            import ui, widgets, quality, document_naming, quality_excel, quality_ui, register_structure, register_excel, register_import, register_ui, registry_migration, document_register_ui, space_ui, subspace_cards, branding_ui, planning_pdf, client_planning_pdf, client_export_ui, shared_files, document_maintenance, modeling, modeling_web, modeling_ui, task_mail
             result = {'ok': True, 'version': APP_VERSION, 'data_schema': DATA_SCHEMA}
             code = 0
         except Exception as exc:

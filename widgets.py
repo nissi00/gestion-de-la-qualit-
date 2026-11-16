@@ -2,7 +2,7 @@ from datetime import date,timedelta
 from PySide6.QtCore import Qt,QRectF,QPointF,Signal,QDate,QTimer
 from PySide6.QtGui import QColor,QPainter,QPainterPath,QPen,QFont
 from PySide6.QtWidgets import (QWidget,QLabel,QPushButton,QFrame,QTableWidget,QTableWidgetItem,QHeaderView,
-    QAbstractItemView,QDialog,QVBoxLayout,QFormLayout,QDialogButtonBox,QLineEdit,QTextEdit,QComboBox,QCheckBox,QSpinBox,QDateEdit,QToolButton,QMessageBox,QListWidget)
+    QAbstractItemView,QDialog,QVBoxLayout,QFormLayout,QDialogButtonBox,QLineEdit,QTextEdit,QComboBox,QCheckBox,QSpinBox,QDateEdit,QToolButton,QMessageBox,QListWidget,QScrollArea)
 from core import Error
 
 STYLE='''
@@ -236,16 +236,35 @@ class TaskForm(Form):
             if not t.get('archived') and (not task or task['id']!=t['id']):self.pred.addItem(t['title'],t['id'])
         if task and task['predecessor']:self.pred.setCurrentIndex(self.pred.findData(task['predecessor']))
         self.reminder=QSpinBox();self.reminder.setRange(0,365);self.reminder.setSuffix(' jour(s) avant');self.reminder.setValue(task['reminder_days'] if task else 3)
+        self.mail_options='task_mail_options' in getattr(parent,'server_features',())
+        self.alert_now=QCheckBox('Alerter maintenant',self);self.alert_now.setChecked(False)
+        self.alert_now.setVisible(self.mail_options and not bool(task))
+        self.alert_now.setToolTip('Envoyer un seul mail au responsable dès la création, sans attendre la période ou l’heure des rappels.')
+        self.frequency=QSpinBox(self);self.frequency.setRange(1,365);self.frequency.setSuffix(' jour(s)');self.frequency.setVisible(self.mail_options)
+        self.frequency.setValue(task.get('reminder_interval_days',1) if task else 1)
+        self.frequency.setToolTip('Intervalle entre deux relances, pendant la période définie par « Rappel avant échéance ».')
         for title,w in [('Intitulé',self.title),('Consignes',self.desc),('Responsable',self.assignee),('Début',self.start),('Fin',self.end),('Statut',self.status),('Avancement',self.progress),('Document',self.doc),('Tâche préalable',self.pred),('Rappel avant échéance',self.reminder)]:
             self.form.addRow(title,w)
+        if self.mail_options:
+            if not task:self.form.addRow('',self.alert_now)
+            self.form.addRow('Fréquence des relances',self.frequency)
         if not detail['manager']:
-            for w in [self.title,self.desc,self.assignee,self.start,self.end,self.doc,self.pred,self.reminder]:w.setEnabled(False)
+            for w in [self.title,self.desc,self.assignee,self.start,self.end,self.doc,self.pred,self.reminder,self.alert_now,self.frequency]:w.setEnabled(False)
         if task and not detail['manager'] and (task['assignee']!=(api.user or {}).get('id') or not detail.get('can_write',True)):
             self.status.setEnabled(False);self.progress.setEnabled(False);self.buttons.button(QDialogButtonBox.Save).hide()
             self.error.setText('Lecture seule : tâche affectée à un autre collaborateur.')
         if detail['process'].get('archived') or task and task.get('archived'):
-            for w in [self.title,self.desc,self.assignee,self.start,self.end,self.doc,self.pred,self.reminder,self.status,self.progress]:w.setEnabled(False)
+            for w in [self.title,self.desc,self.assignee,self.start,self.end,self.doc,self.pred,self.reminder,self.status,self.progress,self.alert_now,self.frequency]:w.setEnabled(False)
             self.buttons.button(QDialogButtonBox.Save).hide();self.error.setText('Archive en lecture seule. Restaurez cet élément pour le modifier.')
+        if self.mail_options:
+            self.error.setWordWrap(True)
+            self.layout.removeItem(self.form)
+            content=QWidget();content.setLayout(self.form)
+            self.scroll=QScrollArea();self.scroll.setWidgetResizable(True);self.scroll.setWidget(content)
+            self.layout.insertWidget(self.layout.indexOf(self.error),self.scroll,1)
+            self.resize(620,650)
+            screen=self.screen()
+            if screen:self.setMaximumHeight(max(400,screen.availableGeometry().height()-70))
 
     def save(self):
         try:
@@ -254,6 +273,9 @@ class TaskForm(Form):
                 data.update(title=self.title.text(),description=self.desc.toPlainText(),assignee=self.assignee.currentData(),
                     start=self.start.date().toString('yyyy-MM-dd'),end=self.end.date().toString('yyyy-MM-dd'),required_doc=self.doc.isChecked(),
                     predecessor=self.pred.currentData(),reminder_days=self.reminder.value())
+                if self.mail_options:
+                    data['reminder_interval_days']=self.frequency.value()
+                    if not self.task:data['alert_now']=self.alert_now.isChecked()
             if self.task:
                 data['version']=self.task['version'];path=f"/tasks/{self.task['id']}"
             else:

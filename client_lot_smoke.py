@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import threading
+from datetime import datetime,timedelta
 from pathlib import Path
 
 
@@ -20,6 +21,7 @@ def run_check(destination):
     from ui import MainWindow
     from quality_ui import DocumentForm
     from space_ui import SpaceForm
+    from widgets import TaskForm
     from client_planning_pdf import snapshot,export_pdf,parse_options
     from version import APP_VERSION
     result=dict(ok=False,version=APP_VERSION)
@@ -60,6 +62,37 @@ def run_check(destination):
                 names=[window._tabs.tabText(i) for i in range(window._tabs.count())]
                 assert 'Registre documentaire' in names and 'Identification' in names and 'Registre qualité' not in names
                 result['global_registry']=True
+                task_form=TaskForm(api,window.detail,parent=window)
+                assert not task_form.alert_now.isChecked() and task_form.frequency.value()==1
+                task_form.title.setText('Tâche fictive avec alerte');task_form.desc.setPlainText('Consignes fictives')
+                task_form.alert_now.setChecked(True);task_form.frequency.setValue(3);task_form.save()
+                assert task_form.result()==QDialog.Accepted,task_form.error.text()
+                with store.connect() as database:
+                    assert database.execute('SELECT reminder_interval_days FROM tasks WHERE id=?',(task_form.saved_id,)).fetchone()[0]==3
+                    assert database.execute("SELECT COUNT(*) FROM reminders WHERE tid=? AND dedup LIKE 'creation:%'",(task_form.saved_id,)).fetchone()[0]==1
+                task_form.deleteLater();result['task_mail_options']=True
+                # File Outlook fictive : contrôle du protocole, aucun appel à Outlook ni envoi réel.
+                from mailer import MailConfig
+                from reminder_service import ReminderService
+                probe=Store(root/'mail-probe',demo=True)
+                with probe.connect() as database:database.execute("UPDATE tasks SET status='Terminée'")
+                service=ReminderService(probe,MailConfig(provider='outlook',mode='test',hour=8,
+                    sender='sender@example.test',test_recipient='test@example.test',secret='x'*43))
+                probe.reminder_service=service
+                try:
+                    token=probe.login(dict(username='admin',password='Demo-2026!'))['token']
+                    now=datetime.now().astimezone()
+                    probe.save_task(token,dict(pid=1,title='Alerte fictive',description='Contrôle fictif',assignee=3,
+                        start=now.date().isoformat(),end=(now.date()+timedelta(days=10)).isoformat(),
+                        status='À faire',progress=0,reminder_days=10,reminder_interval_days=3,alert_now=True))
+                    job=service.claim_outlook(now=now.replace(hour=7))['job']
+                    assert job and job['recipient']=='test@example.test' and 'Nouvelle tâche' in job['subject']
+                    service.finish_outlook(dict(id=job['id'],claim=job['claim'],state='accepted'))
+                    assert service.generate(now=now.replace(hour=9))['count']==0
+                    assert service.generate(now=(now+timedelta(days=2)).replace(hour=9))['count']==0
+                    assert service.generate(now=(now+timedelta(days=3)).replace(hour=9))['count']==1
+                    result['task_mail_cadence']=True
+                finally:service.close()
                 window._tabs.setCurrentIndex(2)
                 for width in (1536,1120):
                     window.resize(width,960 if width==1536 else 700)

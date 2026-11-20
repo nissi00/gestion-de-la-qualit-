@@ -148,8 +148,9 @@ def run_check(destination):
                 else:raise AssertionError('Accès administrateur attribué à tort.')
                 own.deleteLater();child.deleteLater()
                 result['user_creation']=True
-                from document_workflow_smoke import check
+                from document_workflow_smoke import check,check_recovery
                 result['document_workflow']=check(api,window,root)
+                result['document_recovery']=check_recovery(api,window,root)
                 result['ok']=True
             finally:
                 if window is not None:window.close();window.deleteLater()

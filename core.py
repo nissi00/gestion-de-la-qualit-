@@ -107,6 +107,8 @@ class Store:
         self.modeling = ModelingStore(self)
         from registry_migration import migrate_registry
         migrate_registry(self)
+        from document_workflow import DocumentWorkflow
+        self.workflow = DocumentWorkflow(self)
 
     @contextmanager
     def connect(self):
@@ -289,6 +291,7 @@ class Store:
                 'SELECT id,reference,title,indice,location FROM quality_documents WHERE pid=? ORDER BY reference,id',(pid,))]
             for doc in registry_docs:
                 doc['task_ids']=self.quality._task_ids(c,doc['id'])
+                doc['workflow']=self.workflow.load(c,doc['id'])
             for task in tasks:
                 linked=[doc for doc in registry_docs if task['id'] in doc['task_ids']]
                 task['legacy_doc_count']=task['doc_count']
@@ -396,6 +399,10 @@ class Store:
                         ('quality_documents','created_by'),('quality_history','actor_id'),('quality_task_links','created_by'),('register_changes','actor_id'),('model_diagrams','created_by'),('model_diagrams','updated_by'),('model_versions','actor_id')]
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_outbox'").fetchone():
                 references.append(('mail_outbox','uid'))
+            references.extend([('document_events','uid'),('document_operations','uid')])
+            if any(uid in [json.loads(r['data'])[role+'_id'] for role in ('writer','verifier','approver')]
+                   for r in c.execute('SELECT data FROM document_workflows')):
+                raise Error('Ce compte intervient dans un circuit documentaire. Réaffectez ses documents avant de le supprimer.',409)
             if any(c.execute(f'SELECT 1 FROM {table} WHERE {column}=?',(uid,)).fetchone() for table,column in references):
                 raise Error('Ce compte possède un historique. Désactivez-le après réaffectation plutôt que de le supprimer.',409)
             c.execute('DELETE FROM users WHERE id=?',(uid,))
@@ -645,6 +652,14 @@ class Store:
                     if date.fromisoformat(row['start'])<=end:
                         raise Error('Décalez d’abord la tâche suivante : '+row['title'])
             required=bool(data.get('required_doc'))
+            if old:
+                for row in c.execute('SELECT data FROM document_workflows'):
+                    wf=json.loads(row['data'])
+                    if wf.get('task_id')!=tid or not wf.get('delivery'):continue
+                    if assignee!=old['assignee']:
+                        raise Error('Cette tâche porte un livrable documentaire. Passez le document en support avant de réaffecter la tâche.',409)
+                    if status=='Terminée' and wf['stage']!='approved':
+                        raise Error('Le livrable documentaire doit être approuvé avant de terminer cette tâche.',409)
             if required and status=='Terminée' and (not tid or not self._available_documents(c,tid)):
                 raise Error('Associez le document attendu et renseignez son fichier partagé avant de terminer cette tâche.')
             values=(title,str(data.get('description',''))[:5000],assignee,str(start),str(end),status,progress,required,pred,reminder,interval)
@@ -782,7 +797,9 @@ class Store:
             tasks=[dict(r) for r in c.execute('''SELECT t.*,p.title AS process_title FROM tasks t JOIN processes p ON p.id=t.pid
               WHERE t.assignee=? AND t.archived=0 AND p.archived=0 AND (p.owner_id=? OR EXISTS(SELECT 1 FROM members m WHERE m.pid=t.pid AND m.uid=?))
               ORDER BY t.end,t.id''',(u['id'],u['id'],u['id']))]
-            return {'user':u,'tasks':tasks}
+            documents,merged=self.workflow.dashboard(c,u['id'])
+            for task in tasks: task['document_actions']=merged.get(task['id'],[])
+            return {'user':u,'tasks':tasks,'document_actions':documents}
 
     def reminders(self,token=None):
         if self.reminder_service:

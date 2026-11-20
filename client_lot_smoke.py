@@ -147,13 +147,17 @@ def run_check(destination):
                 except Error as error:assert error.status==403
                 else:raise AssertionError('Accès administrateur attribué à tort.')
                 own.deleteLater();child.deleteLater()
-                result['user_creation']=True;result['ok']=True
+                result['user_creation']=True
+                from document_workflow_smoke import check
+                result['document_workflow']=check(api,window,root)
+                result['ok']=True
             finally:
                 if window is not None:window.close();window.deleteLater()
                 QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete);app.processEvents()
                 server.shutdown();server.server_close();thread.join(timeout=5)
     except Exception as error:
-        result['error']=str(error)
+        import traceback
+        result['ok']=False;result['error']=str(error);result['traceback']=traceback.format_exc()
     destination=Path(destination);destination.parent.mkdir(parents=True,exist_ok=True)
     destination.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')
     return result

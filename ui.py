@@ -358,6 +358,10 @@ class MainWindow(QMainWindow):
         self.all_docs=QCheckBox('Tous les documents de cet espace');self.all_docs.toggled.connect(self.fill_documents);dl.addWidget(self.all_docs)
         self.doc_list=QListWidget();self.doc_list.setFixedHeight(115);self.doc_list.itemSelectionChanged.connect(self.update_document_actions);self.doc_list.itemDoubleClicked.connect(self.action(self.open_document));dl.addWidget(self.doc_list)
         doc_actions=QHBoxLayout();self.upload_button=button('Associer un document',self.action(self.associate_documents));self.doc_open=button('Ouvrir',self.action(self.open_document));self.unlink_button=button('Retirer le lien',self.action(self.unlink_document));doc_actions.addWidget(self.upload_button);doc_actions.addWidget(self.doc_open);dl.addLayout(doc_actions);dl.addWidget(self.unlink_button)
+        self.create_document_button=button('Créer un document',self.action(self.create_task_document));dl.addWidget(self.create_document_button)
+        self.document_workflow_button=button('Circuit documentaire',self.action(self.open_selected_workflow));dl.addWidget(self.document_workflow_button)
+        self.create_document_button.setVisible('document_workflow' in self.server_features)
+        self.document_workflow_button.setVisible('document_workflow' in self.server_features)
         self.comment_button=button('Commentaires',self.action(self.show_comments));dl.addWidget(self.comment_button);dl.addStretch()
         if detail.get('can_manage',detail['manager']) and 'archives' in self.server_features:
             self.archive_task_button=button('Archiver la tâche',self.action(self.archive_selected_task));dl.addWidget(self.archive_task_button)
@@ -427,6 +431,7 @@ class MainWindow(QMainWindow):
         self.edit_button.setEnabled(bool(t));self.comment_button.setEnabled(bool(t))
         editable=bool(t and not t.get('archived') and self.detail.get('can_write',not self.detail['process'].get('archived')))
         self.upload_button.setEnabled(bool('registry_task_links' in self.server_features and editable and self.api.user and (self.detail['manager'] or t['assignee']==self.api.user['id'])))
+        self.create_document_button.setEnabled(bool(self.upload_button.isEnabled() and t['status'] not in ('Terminée','Annulée')))
         if self.archive_task_button:
             self.archive_task_button.setEnabled(bool(t and not self.detail['process'].get('archived')))
             self.archive_task_button.setText('Restaurer la tâche' if t and t.get('archived') else 'Archiver la tâche')
@@ -477,6 +482,21 @@ class MainWindow(QMainWindow):
         self.doc_open.setEnabled(bool(selected))
         doc=next((d for d in self.detail.get('registry_documents',[]) if selected==('quality',d['id'])),None)
         self.unlink_button.setEnabled(bool(doc and self.tid in doc['task_ids'] and self.upload_button.isEnabled()))
+        self.document_workflow_button.setEnabled(bool(doc and doc.get('workflow')))
+
+    def create_task_document(self):
+        if not self.tid:return
+        from document_workflow_ui import WorkflowForm
+        task=next(t for t in self.detail['tasks'] if t['id']==self.tid)
+        snapshot=self.api.request('/quality')
+        dialog=WorkflowForm(self.api,self,snapshot,task=task)
+        if dialog.exec()==QDialog.Accepted:self.open_process(self.pid,focus_tid=self.tid)
+
+    def open_selected_workflow(self):
+        selected=self.selected_doc()
+        if selected and selected[0]=='quality':
+            from document_workflow_ui import open_workflow
+            if open_workflow(self.api,selected[1],self):self.open_process(self.pid,focus_tid=self.tid)
 
     def edit_selected(self):
         if self.tid:self.edit_task(self.tid)
@@ -663,11 +683,32 @@ class MainWindow(QMainWindow):
         self.metrics(layout,[(len(active),'tâches actives','Tous vos espaces confondus'),(sum(late(t) for t in active),'en retard','À traiter en priorité'),(sum(str(date.today())<=t['end']<=str(date.today()+timedelta(days=7)) for t in active),'à 7 jours','Vos prochaines échéances')])
         tabs=QTabWidget()
         for caption,group in [('À réaliser',active),('Terminées / annulées',[t for t in tasks if t not in active])]:
-            w=table(['Tâche','Espace','Échéance','Statut','Avancement'],[(t['title'],t['process_title'],day(t['end']),t['status']+(' · retard' if late(t) else ''),f"{t['progress']} %") for t in group])
+            w=table(['Tâche','Espace','Échéance','Statut','Avancement','Action documentaire'],[(t['title'],t['process_title'],day(t['end']),t['status']+(' · retard' if late(t) else ''),f"{t['progress']} %",' · '.join(d['action']+' : '+d['reference'] for d in t.get('document_actions',[]))) for t in group])
             for i,t in enumerate(group):
                 w.item(i,0).setData(Qt.UserRole,(t['pid'],t['id']))
                 if late(t):w.item(i,3).setForeground(QColor('#bf4556'))
             w.cellDoubleClicked.connect(lambda row,col,widget=w:self.action(self.open_dashboard_task,widget,row)());tabs.addTab(w,f'{caption} ({len(group)})')
+        if 'document_actions' in data:
+            documents=data['document_actions'];page=QWidget();doc_layout=QVBoxLayout(page)
+            doc_layout.addWidget(label('Vos étapes actives. Les étapes portées par une tâche du planning sont indiquées sur cette tâche.','subtitle',True))
+            listing=table(['Référence','Nom','Action attendue','Échéance'],[(d['reference'],d['title'],d['action'],day(d['due'])) for d in documents])
+            for i,d in enumerate(documents):listing.item(i,0).setData(Qt.UserRole,d['id'])
+            def selected_document():
+                row=listing.currentRow()
+                return documents[row] if row>=0 else None
+            def process_document():
+                selected=selected_document()
+                if selected:
+                    from document_workflow_ui import open_workflow
+                    if open_workflow(self.api,selected['id'],self):self.dashboard()
+            def open_document_file():
+                selected=selected_document()
+                if selected:
+                    from document_workflow_ui import open_file
+                    open_file(selected['location'],self)
+            listing.cellDoubleClicked.connect(lambda *_:self.action(process_document)());doc_layout.addWidget(listing,1)
+            actions=QHBoxLayout();actions.addWidget(button('Ouvrir le fichier',self.action(open_document_file)));actions.addWidget(button('Traiter / historique',self.action(process_document)));doc_layout.addLayout(actions)
+            tabs.addTab(page,f'Mes documents à traiter ({len(documents)})')
         self.restore_tab(tabs,state);layout.addWidget(tabs,1);layout.addWidget(label('Double-cliquez sur une ligne pour ouvrir sa tâche dans le planning.','subtitle'))
 
     def open_dashboard_task(self,widget,row):

@@ -124,7 +124,7 @@ def main():
         assert all(register[key] for key in ('imported','edited','reopened','pagination','native_mapping'))
         client_result=root/'client-lot-check.json'
         client=run_checked([Path(installed['directory'])/'TechProcess.exe','--check-client-lot',client_result],client_result)
-        assert all(client[key] for key in ('document_name','required_fields','subspace_cards','client_pdf','copy_name','user_creation','global_registry','shared_read','exclusive_assignment','task_mail_options','task_mail_cadence'))
+        assert all(client[key] for key in ('document_name','required_fields','subspace_cards','client_pdf','copy_name','user_creation','global_registry','shared_read','exclusive_assignment','task_mail_options','task_mail_cadence','document_workflow'))
         assert (root / 'demo-data' / 'tech_process.sqlite3').is_file()
         # La nouvelle commande destructive n'est testée que sur les copies fictives du smoke test.
         cleanup = subprocess.run([str(server), '--cleanup-legacy-documents', '--data-dir', str(root / 'demo-data')],

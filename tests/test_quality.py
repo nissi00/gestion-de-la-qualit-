@@ -85,18 +85,18 @@ class QualityTests(unittest.TestCase):
     def test_generic_defaults_are_independent_and_have_source_codes(self):
         settings = default_settings()
         self.assertEqual(len(settings['catalogs']['processes']), 23)
-        self.assertEqual(len(settings['catalogs']['types']), 8)
+        self.assertEqual(len(settings['catalogs']['types']), 7)
         self.assertIn('R&D', {r['code'] for r in settings['catalogs']['processes']})
         self.assertNotIn('En vérification', settings['catalogs']['statuses'])
         self.assertEqual(settings['catalogs']['people'], [])
         labels = {r['code']: r['label'] for key in ('processes', 'types') for r in settings['catalogs'][key]}
         for code, expected in {'ETAG': 'Étalonnage Générateur', 'FORM': 'Formation Externe',
                                'VPC': 'Vente de produits catalogue', 'IT': 'Instruction de Travail',
-                               'FOR': 'Formulaire / Trame', 'NTE': 'Note technique / calcul',
+                               'FOR': 'Formulaire / Trame', 'REG': 'Registre',
                                'RSE': 'RSE', 'SMQ': 'SMQ', 'ADM': 'Administratif / Finance'}.items():
             self.assertEqual(labels[code], expected)
         settings['catalogs']['types'].clear()
-        self.assertEqual(len(default_settings()['catalogs']['types']), 8)
+        self.assertEqual(len(default_settings()['catalogs']['types']), 7)
 
     def test_next_index_matches_declared_rules(self):
         for value, expected in [('A', 'B'), ('Z', 'AA'), ('AA', ''), ('AZ', ''), ('ZZ', ''),
@@ -111,7 +111,7 @@ class QualityTests(unittest.TestCase):
         self.assertTrue(snapshot['can_manage'])
         for table in ('quality_settings', 'quality_documents', 'quality_history', 'quality_references', 'audit'):
             self.assertEqual(self.count(table, 3), 0)
-        self.assertEqual(len(snapshot['next_numbers']), 23 * 8)
+        self.assertEqual(len(snapshot['next_numbers']), 23 * 7)
         self.s.delete_process(self.owner, 3)
 
     def test_permissions_and_space_isolation(self):

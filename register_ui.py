@@ -379,7 +379,7 @@ class StructureController:
                 page = FreeSheet(self, sheet); self.free_pages[sheet['id']] = page
                 if sheet['id'] in positions:
                     query, h, v = positions[sheet['id']]; page.search.setText(query)
-                    QTimer.singleShot(0, lambda page=page, h=h, v=v: (page.table.horizontalScrollBar().setValue(h), page.table.verticalScrollBar().setValue(v)))
+                    QTimer.singleShot(0, page, lambda page=page, h=h, v=v: (page.table.horizontalScrollBar().setValue(h), page.table.verticalScrollBar().setValue(v)))
             else: page = self.native_pages[sheet['kind']]
             page.setProperty('sheet_id', sheet['id']); index = tabs.addTab(page, sheet['name']); tabs.setTabToolTip(index, sheet['name'])
             if sheet['id'] == current: tabs.setCurrentIndex(index)

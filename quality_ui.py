@@ -540,6 +540,8 @@ class QualityPanel(QWidget):
         actions.addWidget(self.import_button)
         actions.addWidget(self.settings_button)
         actions.addWidget(self.refresh_button)
+        self.resume_button=button('Reprendre une opération',self.resume_operations)
+        actions.addWidget(self.resume_button)
         self.layout.addLayout(actions)
         self.error = label('', 'error', True)
         self.error.hide()
@@ -580,7 +582,8 @@ class QualityPanel(QWidget):
         self.new_button = button('Nouveau document', self.open_new_document, True)
         self.edit_button = button('Modifier la fiche', self.open_edit_document)
         self.revision_button = button('Nouvelle révision', self.open_revision)
-        for widget in (self.new_button, self.edit_button, self.revision_button):
+        self.workflow_button=button('Circuit documentaire',self.open_workflow)
+        for widget in (self.new_button, self.edit_button, self.revision_button,self.workflow_button):
             controls.addWidget(widget)
         layout.addLayout(controls)
         self.documents_table = readonly_table(DOCUMENT_COLUMNS, 'quality_documents')
@@ -784,6 +787,9 @@ class QualityPanel(QWidget):
         self.new_button.setEnabled(self.can_edit)
         self.edit_button.setEnabled(bool(selected and self.can_edit))
         self.revision_button.setEnabled(bool(selected and self.can_edit))
+        self.workflow_button.setEnabled(bool(selected and selected.get('workflow')))
+        self.workflow_button.setVisible('document_workflow' in self.snapshot.get('features',[]))
+        self.resume_button.setVisible('document_workflow' in self.snapshot.get('features',[]))
         if selected:
             index = self.revision_select.findData(selected['id'])
             if index >= 0:
@@ -930,7 +936,7 @@ class QualityPanel(QWidget):
                                     self.cover_page, self.help_page), state.get('scrolls', [])):
                 page.verticalScrollBar().setValue(value)
         restore()
-        QTimer.singleShot(0, restore)
+        QTimer.singleShot(0, self, restore)
 
     def clear_private(self):
         self._restore_serial += 1
@@ -976,30 +982,52 @@ class QualityPanel(QWidget):
             if saved_id and loaded:
                 self.select_document(saved_id)
                 serial = self._restore_serial
-                QTimer.singleShot(0, lambda: self.select_document(saved_id)
+                QTimer.singleShot(0, self, lambda: self.select_document(saved_id)
                                   if serial == self._restore_serial else None)
             if loaded:self.changed.emit()
         form.deleteLater()
 
     def open_new_document(self):
         if self.can_edit:
-            self._exec_form(DocumentForm(self))
+            if 'document_workflow' in self.snapshot.get('features',[]):
+                from document_workflow_ui import WorkflowForm
+                self._exec_form(WorkflowForm(self.api,self,self.snapshot))
+            else:self._exec_form(DocumentForm(self))
 
     def open_edit_document(self):
         document = self.selected_document()
         if self.can_edit and document:
-            self._exec_form(DocumentForm(self, document))
+            if document.get('workflow'):
+                from document_workflow_ui import WorkflowForm
+                self._exec_form(WorkflowForm(self.api,self,self.snapshot,document))
+            else:self._exec_form(DocumentForm(self, document))
 
     def open_revision(self):
         document = self.selected_document()
         if self.can_edit and document:
-            self._exec_form(RevisionForm(self, document))
+            self.edit_revision(document)
 
     def open_revision_from_tab(self):
         did = self.revision_select.currentData()
         document = next((d for d in self.snapshot.get('documents', []) if d['id'] == did), None)
         if self.can_edit and document:
-            self._exec_form(RevisionForm(self, document))
+            self.edit_revision(document)
+
+    def edit_revision(self,document):
+        if document.get('workflow'):
+            from document_workflow_ui import WorkflowForm
+            self._exec_form(WorkflowForm(self.api,self,self.snapshot,document,revision=True))
+        else:self._exec_form(RevisionForm(self,document))
+
+    def open_workflow(self):
+        document=self.selected_document()
+        if document and document.get('workflow'):
+            from document_workflow_ui import open_workflow
+            if open_workflow(self.api,document['id'],self):self.reload();self.changed.emit()
+
+    def resume_operations(self):
+        from document_workflow_ui import resume_operations
+        resume_operations(self.api,self);self.reload();self.changed.emit()
 
     def open_settings(self):
         if self.can_manage:

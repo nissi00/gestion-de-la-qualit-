@@ -42,3 +42,21 @@ def portable_path(value):
             raise Error('Ce lecteur n’est pas un partage réseau accessible. Choisissez le fichier sur le serveur commun.')
         value = remote.value.rstrip('\\') + '\\' + value[3:].replace('/', '\\')
     return shared_path(value)
+
+
+def shared_folder(value):
+    """Valide un dossier UNC, sans le lire depuis le compte du serveur."""
+    if not isinstance(value, str) or len(value) > 1800 or any(ord(ch) < 32 for ch in value):
+        raise Error('Dossier partagé invalide.')
+    value = value.strip().replace('/', '\\').rstrip('\\')
+    parts = value[2:].split('\\') if value.startswith('\\\\') else []
+    if (len(parts) < 2 or any(not p or p in ('.', '..', '?') or p.endswith((' ', '.')) for p in parts)
+            or any(ch in value[2:] for ch in ':*?"<>|')):
+        raise Error('Choisissez un dossier partagé au format \\\\serveur\\partage\\dossier.')
+    return value
+
+
+def portable_folder(value):
+    if not isinstance(value,str) or not value.strip():raise Error('Choisissez le dossier partagé dans lequel créer le document.')
+    # Reuse the Windows mapped-drive resolution, then remove the temporary leaf.
+    return shared_folder(ntpath.dirname(portable_path(value.rstrip('\\/') + '\\__techprocess__.docx')))

@@ -1,0 +1,240 @@
+"""Fichiers et circuit réels, partages isolés, transport et messagerie sans envoi réel."""
+import io
+import json
+import ntpath
+import shutil
+import tempfile
+import time
+import unittest
+import uuid
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+from xml.etree import ElementTree as ET
+from unittest.mock import patch
+from core import Store, Error
+from document_generation import generate, digest, FORMATS, W, S, filename
+from document_files import DocumentFiles
+from mailer import MailConfig
+from reminder_service import ReminderService
+from task_mail import PENDING, CANCELED
+
+
+class API:
+    address='http://127.0.0.1:8765'
+    def __init__(self, store, uid=1): self.store=store;self.user={'id':uid};self.token=str(uid);self.drop_commit=False
+    def request(self,path,data=None):
+        if path=='/quality/workflow/prepare':return self.store.workflow.prepare(self.token,data)
+        if path=='/quality/workflow/options':return self.store.workflow.options(self.token)
+        if path=='/quality/structure':return self.store.register.snapshot(self.token,None)
+        if path=='/quality/workflow/pending':return self.store.workflow.pending(self.token)
+        if path.endswith('/workflow'):return self.store.workflow.snapshot(self.token,int(path.split('/')[3]))
+        ident,action=path.split('/')[-2:]
+        result=self.store.workflow.update_operation(self.token,ident,action,data)
+        if action=='commit' and self.drop_commit:
+            self.drop_commit=False;raise Error('Réponse perdue',503)
+        return result
+
+
+class Recorder:
+    def __init__(self):self.calls=[]
+    def send(self,*args):self.calls.append(args)
+
+
+class WorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.base=tempfile.TemporaryDirectory();Store(cls.base.name,demo=True)
+    @classmethod
+    def tearDownClass(cls):cls.base.cleanup()
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name);shutil.copytree(self.base.name,self.root/'db')
+        self.store=Store(self.root/'db');self.share=self.root/'share';self.share.mkdir();self.journal=self.root/'journals'
+        self.store.sessions.update({str(i):(i,time.monotonic()+3600) for i in range(1,5)});self.services=[]
+        with self.store.connect() as c:c.execute("UPDATE tasks SET status='Terminée',progress=100")
+    def tearDown(self):
+        for service in self.services:service.close()
+        self.tmp.cleanup()
+    def resolve(self, path):return self.share/ntpath.basename(path)
+    def files(self,uid=1):return DocumentFiles(API(self.store,uid),self.journal,self.resolve)
+    def data(self,**changes):
+        return dict(request_key=str(uuid.uuid4()),kind='create',doc_type='IT',process_code='CON',title='Vérifier les balances',indice='A',
+                    effect_date='2026-11-20',classification='Interne',folder=r'\\test\partage\documents',format='docx',
+                    writer_id=2,verifier_id=3,approver_id=4,writer_function='Technicien',verifier_function='Qualité',approver_function='Direction',
+                    writing_due='2026-11-23',review_due='2026-11-24',approval_due='2026-11-25',notify=False)|changes
+    def create(self,**changes):
+        op=self.store.workflow.prepare('1',self.data(**changes));result=self.files().execute(op)
+        return result['id']
+    def transition(self,did,uid,kind='advance',comment=''):
+        snapshot=self.store.workflow.snapshot(str(uid),did);d=snapshot['document'];wf=snapshot['workflow']
+        op=self.store.workflow.prepare(str(uid),dict(kind=kind,request_key=str(uuid.uuid4()),document_id=did,version=d['version'],workflow_version=wf['version'],comment=comment))
+        return self.files(uid).execute(op)
+    def service(self,mode='live',provider='graph'):
+        guid='12345678-1234-1234-1234-123456789abc'
+        config=MailConfig(mode=mode,provider=provider,tenant=guid,client=guid,sender='sender@example.test',test_recipient='test@example.test',secret='x'*43,hour=23)
+        service=ReminderService(self.store,config,Recorder());self.services.append(service);self.store.reminder_service=service;return service
+    def test_create_then_successive_roles_dates_and_no_planning_task(self):
+        with self.store.connect() as c:before=c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0]
+        did=self.create();d=self.store.workflow.snapshot('2',did)
+        self.assertTrue(d['can_act']);self.assertEqual(d['workflow']['written_date'],'');self.assertIsNone(d['document']['pid'])
+        self.assertTrue(self.resolve(d['document']['location']).is_file());self.assertEqual(len(self.store.dashboard('2')['document_actions']),1)
+        with self.assertRaises(Error):self.transition(did,3)
+        for uid,stage,field in [(2,'review','written_date'),(3,'approval','verified_date'),(4,'approved','approved_date')]:
+            self.transition(did,uid);current=self.store.workflow.snapshot('1',did)
+            self.assertEqual(current['workflow']['stage'],stage);self.assertTrue(current['workflow'][field])
+        self.assertEqual(current['document']['status'],'En vigueur');self.assertFalse(current['can_act'])
+        with self.store.connect() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0],before)
+        self.assertEqual(len(current['events']),4)
+    def test_process_roles_distinct_dates_and_formats_enforced(self):
+        for changes in [dict(writer_id=3),dict(verifier_id=4),dict(writing_due='2026-11-26'),dict(approval_due=''),dict(doc_type='FTE',format='docx'),dict(writer_function=''),dict(writer_id=True)]:
+            with self.assertRaises(Error,msg=str(changes)):self.store.workflow.prepare('1',self.data(**changes))
+        self.create(process_code='SMQ',writer_id=2,verifier_id=2,approver_id=2)
+    def test_file_collision_does_not_create_registry_record_or_overwrite(self):
+        op=self.store.workflow.prepare('1',self.data());target=self.resolve(op['payload']['destination']);target.write_bytes(b'Original')
+        with self.assertRaisesRegex(Error,'déjà'):self.files().execute(op)
+        self.assertEqual(target.read_bytes(),b'Original')
+        with self.store.connect() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM quality_documents').fetchone()[0],0)
+        self.files().cancel(op);self.assertEqual(target.read_bytes(),b'Original')
+    def test_resume_after_lost_commit_response_is_idempotent_and_cancel_keeps_committed_file(self):
+        op=self.store.workflow.prepare('1',self.data());api=API(self.store);client=DocumentFiles(api,self.journal,self.resolve);api.drop_commit=True
+        with self.assertRaisesRegex(Error,'perdue'):client.execute(op)
+        result=client.execute(op);self.assertTrue(result['ok']);client.cancel(op)
+        self.assertTrue(self.resolve(op['payload']['destination']).is_file())
+        with self.store.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM quality_documents').fetchone()[0],1)
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM document_events').fetchone()[0],1)
+    def test_cancel_restores_uncommitted_metadata_patch(self):
+        did=self.create();snapshot=self.store.workflow.snapshot('2',did);d=snapshot['document'];wf=snapshot['workflow'];path=self.resolve(d['location']);original=path.read_bytes()
+        op=self.store.workflow.prepare('2',dict(kind='advance',request_key=str(uuid.uuid4()),document_id=did,version=d['version'],workflow_version=wf['version']))
+        api=API(self.store,2);real=api.request
+        def fail(path,data=None):
+            if path.endswith('/commit'):raise Error('Panne avant validation',503)
+            return real(path,data)
+        with patch.object(api,'request',side_effect=fail),self.assertRaises(Error):DocumentFiles(api,self.journal,self.resolve).execute(op)
+        self.assertNotEqual(path.read_bytes(),original)
+        self.files(2).cancel(op);self.assertEqual(path.read_bytes(),original);self.assertEqual(self.store.workflow.snapshot('2',did)['workflow']['stage'],'writing')
+    def test_corrections_clear_dates_and_changed_file_cannot_be_approved(self):
+        did=self.create();self.transition(did,2);doc=self.store.workflow.snapshot('3',did)['document'];path=self.resolve(doc['location'])
+        content=ZipFile(io.BytesIO(path.read_bytes()));out=io.BytesIO()
+        with ZipFile(out,'w',ZIP_DEFLATED) as z:
+            for item in content.infolist():
+                raw=content.read(item.filename)
+                if item.filename=='word/document.xml':raw=raw.replace(b'</w:body>',b'<w:p><w:r><w:t>CORPS MODIFIE</w:t></w:r></w:p></w:body>')
+                z.writestr(item,raw)
+        path.write_bytes(out.getvalue())
+        snap=self.store.workflow.snapshot('3',did);op=self.store.workflow.prepare('3',dict(kind='advance',request_key=str(uuid.uuid4()),document_id=did,version=snap['document']['version'],workflow_version=snap['workflow']['version']))
+        with self.assertRaisesRegex(Error,'changé'):self.files(3).execute(op)
+        self.files(3).cancel(op)
+        self.transition(did,3,'correct','Préciser la tolérance');wf=self.store.workflow.snapshot('2',did)['workflow']
+        self.assertEqual(wf['stage'],'writing');self.assertEqual(wf['written_date'],'');self.assertEqual(wf['cycle'],2)
+        self.transition(did,2);self.transition(did,3);self.transition(did,4)
+    def test_deliverable_reuses_task_and_support_never_closes_it(self):
+        for delivery in (True,False):
+            with self.store.connect() as c:c.execute("UPDATE tasks SET status='À faire',progress=0,assignee=2,predecessor=NULL WHERE id=4")
+            did=self.create(task_id=4,delivery=delivery)
+            dashboard=self.store.dashboard('2');self.assertEqual(len(dashboard['document_actions']),0 if delivery else 1)
+            task=next(t for t in dashboard['tasks'] if t['id']==4);self.assertEqual(len(task['document_actions']),1 if delivery else 0)
+            doc=self.store.workflow.snapshot('1',did)['document'];self.assertEqual(doc['pid'],1)
+            with self.assertRaises(Error):self.store.quality.assign_documents('1',2,{'document_ids':[did]})
+            for uid in (2,3,4):self.transition(did,uid)
+            with self.store.connect() as c:self.assertEqual(c.execute('SELECT status FROM tasks WHERE id=4').fetchone()[0],'Terminée' if delivery else 'À faire')
+    def test_mail_stage_only_immediate_and_cancel_stale_before_dispatch(self):
+        service=self.service();did=self.create(notify=True)
+        service.dispatch();self.assertEqual(len(service.mailer.calls),1);self.assertEqual(service.mailer.calls[0][0],'alice@example.invalid')
+        self.transition(did,2);self.transition(did,3,'correct','Compléter le document')
+        service.dispatch();self.assertEqual(len(service.mailer.calls),2);self.assertEqual(service.mailer.calls[-1][0],'alice@example.invalid')
+        with self.store.connect() as c:self.assertEqual(c.execute("SELECT status FROM mail_outbox WHERE kind='document' AND uid=3").fetchone()[0],CANCELED)
+    def test_simulation_never_becomes_mail_and_outlook_claim_uses_existing_protocol(self):
+        simulated=self.service(mode='simulation');did=self.create(notify=True);simulated.close()
+        service=self.service(provider='outlook');self.assertIsNone(service.claim_outlook()['job'])
+        self.transition(did,2);job=service.claim_outlook()['job'];self.assertEqual(job['recipient'],'bruno@example.invalid')
+        self.assertEqual(job['mode'],'live');self.assertIn('Vérification',job['subject']);service.finish_outlook(dict(id=job['id'],claim=job['claim'],state='accepted'))
+        self.assertIsNone(service.claim_outlook()['job'])
+    def test_legacy_documents_stay_without_workflow_and_nte_migration_preserves_old_reference_and_assignment(self):
+        q=self.store.quality;doc=q.save_document('1',None,dict(doc_type='REG',process_code='SMQ',title='Ancien registre',indice='A'))['document']
+        with self.store.connect() as c:
+            c.execute("DELETE FROM document_settings WHERE key='nte_to_reg_v1'")
+            c.execute("UPDATE quality_documents SET doc_type='NTE',reference='NTE-SMQ-001' WHERE id=?",(doc['id'],))
+            q._reserve(c,None,'NTE-SMQ-001',doc['id'])
+        migrated=Store(self.root/'db');migrated.sessions=self.store.sessions
+        snap=migrated.quality.snapshot('1',None);new=snap['documents'][0]
+        self.assertEqual(new['doc_type'],'REG');self.assertEqual(new['reference'],'REG-SMQ-002');self.assertIsNone(new['pid']);self.assertIsNone(new['workflow'])
+        self.assertEqual(snap['history'][0]['old_reference'],'NTE-SMQ-001')
+        with migrated.connect() as c:self.assertEqual(c.execute("SELECT document_id FROM quality_references WHERE reference='NTE-SMQ-001'").fetchone()[0],doc['id'])
+    def test_all_seven_types_native_templates_and_excel_has_no_external_link_or_sample_inputs(self):
+        op=self.store.workflow.prepare('1',self.data());base=op['payload']['meta']
+        for kind,formats in FORMATS.items():
+            for fmt in formats:
+                meta=dict(base,doc_type=kind,reference=kind+'-CON-001',format=fmt);data=generate(meta);z=ZipFile(io.BytesIO(data))
+                self.assertEqual(z.testzip(),None);self.assertTrue(filename(meta).endswith('.'+fmt))
+                if fmt=='docx':
+                    xml=b''.join(z.read(n) for n in z.namelist() if n.startswith('word/') and n.endswith('.xml'))
+                    self.assertNotIn(b'{{',xml);self.assertIn(meta['reference'].encode(),xml);self.assertTrue(any(n.startswith('word/media/') for n in z.namelist()))
+                    self.assertNotIn(b'PR-XXX-XXX',xml);self.assertNotIn(b'IT-XXX-XXX',xml);self.assertNotIn(b'REG-XXX-XXX',xml)
+                else:
+                    self.assertFalse(any('externalLink' in n for n in z.namelist()));self.assertNotIn(b'[1]',z.read('xl/worksheets/sheet3.xml'))
+                    root=ET.fromstring(z.read('xl/workbook.xml'));self.assertEqual(len(root.findall('{'+S+'}sheets/{'+S+'}sheet')),3)
+                    sheet=ET.fromstring(z.read('xl/worksheets/sheet3.xml'));cells={c.get('r'):c for c in sheet.iter('{'+S+'}c')}
+                    self.assertEqual(len(cells['A12']),0);self.assertTrue(cells['F12'].find('{'+S+'}f') is not None)
+                    cover=ET.fromstring(z.read('xl/worksheets/sheet1.xml'));fields={c.get('r'):''.join(c.itertext()) for c in cover.iter('{'+S+'}c')}
+                    self.assertEqual(fields['B3'],meta['title']);self.assertEqual(fields['I3'],meta['reference']);self.assertEqual(fields['B12'],meta['writer'])
+    def test_metadata_changes_and_revision_preserve_written_body_and_old_file(self):
+        did=self.create();snapshot=self.store.workflow.snapshot('1',did);old=snapshot['document'];wf=snapshot['workflow'];path=self.resolve(old['location'])
+        z=ZipFile(io.BytesIO(path.read_bytes()));out=io.BytesIO()
+        with ZipFile(out,'w',ZIP_DEFLATED) as target:
+            for item in z.infolist():target.writestr(item,z.read(item.filename).replace(b'</w:body>',b'<w:p><w:r><w:t>CONTENU REDIGE</w:t></w:r></w:p></w:body>') if item.filename=='word/document.xml' else z.read(item.filename))
+        path.write_bytes(out.getvalue());original=path.read_bytes()
+        data=self.data(kind='revise',document_id=did,version=old['version'],workflow_version=wf['version'],indice='B',comment='Nouvelle tolérance')
+        op=self.store.workflow.prepare('1',data);self.files().execute(op)
+        current=self.store.workflow.snapshot('1',did);newpath=self.resolve(current['document']['location'])
+        self.assertNotEqual(newpath,path);self.assertEqual(path.read_bytes(),original);self.assertTrue(b'CONTENU REDIGE' in ZipFile(newpath).read('word/document.xml'))
+        self.assertEqual(current['workflow']['stage'],'writing');self.assertEqual(current['document']['indice'],'B')
+        xml=ET.fromstring(ZipFile(newpath).read('word/document.xml'));tags=list(xml.iter('{'+W+'}tag'))
+        self.assertTrue(any(tag.get('{'+W+'}val')=='archive:tp:history_indice' for tag in tags))
+
+    def test_global_document_can_be_assigned_later_and_continue_its_circuit(self):
+        did=self.create();self.store.quality.assign_documents('1',1,dict(document_ids=[did]))
+        self.transition(did,2);self.transition(did,3);self.transition(did,4)
+        self.assertEqual(self.store.workflow.snapshot('1',did)['document']['pid'],1)
+
+    def test_global_metadata_edit_by_nonmember_keeps_body_and_restarts_changed_inputs(self):
+        did=self.create()
+        self.store.quality.assign_documents('1',1,dict(document_ids=[did]));self.transition(did,2)
+        snapshot=self.store.workflow.snapshot('4',did);old=snapshot['document'];wf=snapshot['workflow']
+        data=self.data(kind='edit',document_id=did,version=old['version'],workflow_version=wf['version'],writer_function='Nouvelle fonction')
+        op=self.store.workflow.prepare('4',data);self.files(4).execute(op)
+        self.assertEqual(self.store.workflow.snapshot('1',did)['workflow']['stage'],'writing')
+
+    def test_outbox_migration_keeps_existing_rows_and_outlook_claims(self):
+        service=self.service(provider='outlook')
+        with self.store.connect() as c:
+            c.execute("UPDATE tasks SET status='À faire',progress=0,predecessor=NULL WHERE id=4")
+            from task_mail import queue_creation
+            queue_creation(self.store,c,4)
+        job=service.claim_outlook()['job'];service.finish_outlook(dict(id=job['id'],claim=job['claim'],state='accepted'));service.close()
+        with self.store.connect() as c:
+            c.execute('PRAGMA foreign_keys=OFF')
+            schema=c.execute("SELECT sql FROM sqlite_master WHERE name='mail_outbox'").fetchone()[0]
+            schema=schema.replace('CREATE TABLE mail_outbox','CREATE TABLE old_outbox').replace('tid INTEGER REFERENCES','tid INTEGER NOT NULL REFERENCES')
+            c.execute(schema);cols=','.join(r['name'] for r in c.execute('PRAGMA table_info(mail_outbox)'))
+            c.execute(f'INSERT INTO old_outbox({cols}) SELECT {cols} FROM mail_outbox');c.execute('DROP TABLE mail_outbox');c.execute('ALTER TABLE old_outbox RENAME TO mail_outbox');c.commit()
+        service=self.service(provider='outlook')
+        with self.store.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM mail_outbox WHERE id=?',(job['id'],)).fetchone()[0],1)
+            self.assertEqual(c.execute('SELECT token FROM outlook_claims WHERE outbox_id=?',(job['id'],)).fetchone()[0],job['claim'])
+            self.assertEqual(c.execute('PRAGMA foreign_key_check').fetchall(),[])
+            self.assertEqual(next(r for r in c.execute('PRAGMA table_info(mail_outbox)') if r['name']=='tid')['notnull'],0)
+        self.create(notify=True);self.assertIsNotNone(service.claim_outlook()['job'])
+
+    def test_transport_exposes_real_creation_and_step_endpoints(self):
+        import threading
+        from transport import Server,Client
+        server=Server(('127.0.0.1',0),self.store);worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
+        try:
+            api=Client(f'http://127.0.0.1:{server.server_port}');api.token='1';api.user={'id':1}
+            self.assertIn('document_workflow',api.request('/health')['features']);self.assertEqual(len(api.request('/quality/workflow/options')['users']),4)
+            op=api.request('/quality/workflow/prepare',self.data());did=DocumentFiles(api,self.journal,self.resolve).execute(op)['id']
+            api.token='2';api.user={'id':2};snap=api.request(f'/quality/documents/{did}/workflow');self.assertTrue(snap['can_act'])
+            op=api.request('/quality/workflow/prepare',dict(kind='advance',request_key=str(uuid.uuid4()),document_id=did,version=snap['document']['version'],workflow_version=snap['workflow']['version']))
+            DocumentFiles(api,self.journal,self.resolve).execute(op);self.assertEqual(api.request(f'/quality/documents/{did}/workflow')['workflow']['stage'],'review')
+            self.assertEqual(api.request('/quality/workflow/pending'),[])
+        finally:server.shutdown();server.server_close();worker.join(timeout=5)

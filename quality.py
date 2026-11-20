@@ -40,7 +40,7 @@ def default_settings():
         ('SI', 'Systèmes d’information')]
     types = [('PO', 'Politique'), ('MA', 'Manuel'), ('PR', 'Procédure'),
              ('IT', 'Instruction de Travail'), ('FOR', 'Formulaire / Trame'), ('REG', 'Registre'),
-             ('NTE', 'Note technique / calcul'), ('FTE', 'Fiche technique')]
+             ('FTE', 'Fiche technique')]
     return {'review_months': 36, 'catalogs': {
         'processes': [dict(code=c, label=l) for c, l in processes],
         'types': [dict(code=c, label=l) for c, l in types],
@@ -283,9 +283,14 @@ class QualityStore:
             for did in desired:
                 self._document(c, task['pid'], did)
             for did in desired ^ existing:
+                self.store.workflow.locked(c,did)
                 current = set(self._task_ids(c, did))
                 current.add(tid) if did in desired else current.discard(tid)
                 self._replace_tasks(c, user, task['pid'], did, sorted(current))
+                wf=self.store.workflow.load(c,did)
+                if did not in desired and wf and wf.get('task_id')==tid:
+                    wf.update(task_id=None,delivery=False);wf.pop('version',None)
+                    c.execute('UPDATE document_workflows SET data=?,version=version+1 WHERE did=?',(json.dumps(wf,ensure_ascii=False),did))
                 c.execute('UPDATE quality_documents SET version=version+1,updated_at=? WHERE id=?', (stamp(), did))
             return {'ok': True, 'document_ids': sorted(desired),
                     'version': c.execute('SELECT version FROM tasks WHERE id=?', (tid,)).fetchone()[0]}
@@ -318,6 +323,7 @@ class QualityStore:
             user, _, _ = self._access(c, token, pid, write=True)
             documents = [self._document(c, None, did) for did in sorted(desired)]
             for doc in documents:
+                self.store.workflow.locked(c,doc['id'])
                 if doc['pid'] is not None and doc['pid'] != pid:
                     raise Error('Ce document est déjà affecté à un autre espace et ne peut pas être réutilisé.', 409)
             added = []
@@ -390,10 +396,13 @@ class QualityStore:
         reference, kind, process, n = _parse_reference(reference)
         row = c.execute('SELECT * FROM quality_references WHERE reference=?', (reference,)).fetchone()
         if row:
-            if (pid is not None and row['pid'] != pid) or (row['document_id'] is not None and did is not None and row['document_id'] != did):
+            same_document=did is not None and row['document_id']==did
+            if (pid is not None and row['pid'] != pid and not same_document) or (row['document_id'] is not None and did is not None and row['document_id'] != did):
                 raise Error('Cette référence est déjà réservée dans l’entreprise.', 409)
             if did is not None and row['document_id'] is None:
                 c.execute('UPDATE quality_references SET document_id=? WHERE reference=?', (did, reference))
+            if same_document and pid is not None and row['pid'] is None:
+                c.execute('UPDATE quality_references SET pid=? WHERE reference=?',(pid,reference))
         else:
             try:
                 c.execute('INSERT INTO quality_references(reference,pid,document_id,doc_type,process_code,number) VALUES(?,?,?,?,?,?)',
@@ -431,6 +440,7 @@ class QualityStore:
                 'SELECT * FROM quality_documents WHERE (? IS NULL OR pid=?) ORDER BY reference,id', (pid, pid))]
             for doc in docs:
                 doc['task_ids'] = self._task_ids(c, doc['id'])
+                doc['workflow'] = self.store.workflow.load(c, doc['id'])
             tasks = [dict(row) for row in c.execute(
                 'SELECT id,pid,title,assignee,archived,version FROM tasks WHERE (? IS NULL OR pid=?) ORDER BY start,id', (pid, pid))]
             for task in tasks:
@@ -453,7 +463,7 @@ class QualityStore:
                     numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
                                         reference=_reference(kind['code'], process['code'], n)))
             return {'process': p, 'can_edit': not bool(p['archived']) and (pid is None or self.store.can_write(c,u,p)), 'can_manage': bool(manager),
-                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping','document_names'], 'history': history, 'settings': settings, 'next_numbers': numbers,
+                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping','document_names','document_workflow'], 'history': history, 'settings': settings, 'next_numbers': numbers,
                     'stats': {'total': len(docs), 'by_status': by_status,
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
                               'due_soon': sum(d['review_alert'] == '< 3 mois' for d in docs),
@@ -467,6 +477,8 @@ class QualityStore:
             if 'name' in data:
                 data = dict(data, title=data['name'])
             old = self._document(c, pid, did) if did is not None else None
+            if old and self.store.workflow.load(c,did):
+                raise Error('Utilisez la fiche du circuit documentaire pour mettre à jour aussi le fichier partagé.',409)
             if old:
                 self._version(data, old)
             if data.get('complete_document') is True:
@@ -529,6 +541,8 @@ class QualityStore:
             u, _, _ = self._access(c, token, pid, write=True)
             data = _object(data)
             old = self._document(c, pid, did)
+            if self.store.workflow.load(c,did):
+                raise Error('Utilisez Nouvelle révision du circuit documentaire pour créer le fichier au nouvel indice.',409)
             self._version(data, old)
             settings = self._get_settings(c, pid)
             required = ('indice', 'effect_date', 'status', 'nature', 'reason', 'writer', 'approver')

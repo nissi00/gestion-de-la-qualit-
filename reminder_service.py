@@ -22,7 +22,7 @@ class ReminderService:
         self.mailer = mailer or (GraphMailer(self.config) if self.config.mode in ('test', 'live') and self.config.provider == 'graph' else None)
         with store.connect() as c:
             c.executescript('''CREATE TABLE IF NOT EXISTS mail_outbox(
-              id INTEGER PRIMARY KEY, tid INTEGER NOT NULL REFERENCES tasks(id), uid INTEGER NOT NULL REFERENCES users(id),
+              id INTEGER PRIMARY KEY, tid INTEGER REFERENCES tasks(id), uid INTEGER NOT NULL REFERENCES users(id),
               due TEXT NOT NULL, day TEXT NOT NULL, mode TEXT NOT NULL, sender TEXT NOT NULL,
               original_recipient TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
               created TEXT NOT NULL, updated TEXT NOT NULL, dedup TEXT NOT NULL UNIQUE,
@@ -33,6 +33,28 @@ class ReminderService:
                 token TEXT NOT NULL,claimed_at REAL NOT NULL,finished INTEGER NOT NULL DEFAULT 0,result TEXT NOT NULL DEFAULT '');''')
             if 'kind' not in {row['name'] for row in c.execute('PRAGMA table_info(mail_outbox)')}:
                 c.execute("ALTER TABLE mail_outbox ADD COLUMN kind TEXT NOT NULL DEFAULT 'reminder'")
+            c.commit()
+            if next(row for row in c.execute('PRAGMA table_info(mail_outbox)') if row['name']=='tid')['notnull']:
+                # Rebuild without renaming the old table: outlook_claims keeps its FK target.
+                c.execute('PRAGMA foreign_keys=OFF')
+                try:
+                    c.execute('BEGIN IMMEDIATE')
+                    schema=c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='mail_outbox'").fetchone()[0]
+                    import re
+                    schema=re.sub(r'CREATE TABLE\s+(?:"mail_outbox"|mail_outbox)', 'CREATE TABLE mail_outbox_new',schema,flags=re.I)
+                    schema=re.sub(r'\btid\s+INTEGER\s+NOT NULL', 'tid INTEGER',schema,flags=re.I)
+                    c.execute(schema)
+                    columns=','.join(r['name'] for r in c.execute('PRAGMA table_info(mail_outbox)'))
+                    c.execute(f'INSERT INTO mail_outbox_new({columns}) SELECT {columns} FROM mail_outbox')
+                    c.execute('DROP TABLE mail_outbox'); c.execute('ALTER TABLE mail_outbox_new RENAME TO mail_outbox')
+                    c.commit()
+                except Exception:
+                    c.rollback(); raise
+                finally: c.execute('PRAGMA foreign_keys=ON')
+            for name,definition in {'did':'INTEGER REFERENCES quality_documents(id)','document_serial':'INTEGER'}.items():
+                if name not in {r['name'] for r in c.execute('PRAGMA table_info(mail_outbox)')}:
+                    c.execute(f'ALTER TABLE mail_outbox ADD COLUMN {name} {definition}')
+            c.execute('CREATE INDEX IF NOT EXISTS mail_outbox_pending ON mail_outbox(status,next_attempt)')
             c.execute('CREATE INDEX IF NOT EXISTS mail_outbox_cadence ON mail_outbox(tid,uid,mode,sender,day)')
             if self.guard:
                 # Le verrou interprocessus prouve qu’aucun autre worker n’utilise cette file.
@@ -101,6 +123,9 @@ class ReminderService:
         return {'count': count, 'mode': config.mode}
 
     def valid(self, c, row, today):
+        if row['kind']=='document':
+            from document_mail import valid
+            return valid(self,c,row)
         config = self.config
         t = c.execute('''SELECT t.*,u.email,u.admin,u.active,p.owner_id,p.archived AS process_archived FROM tasks t JOIN users u ON u.id=t.assignee
                          JOIN processes p ON p.id=t.pid WHERE t.id=?''', (row['tid'],)).fetchone()
@@ -117,8 +142,10 @@ class ReminderService:
             return False
         return row['recipient'] == (config.test_recipient if config.mode == 'test' else t['email'].strip())
 
-    @staticmethod
-    def refresh_creation(c, row, today):
+    def refresh_creation(self, c, row, today):
+        if row['kind']=='document':
+            from document_mail import refresh
+            return refresh(self,c,row)
         if row['kind'] != 'creation':
             return row
         task = task_record(c,row['tid'])
@@ -150,7 +177,7 @@ class ReminderService:
                             c.execute('UPDATE mail_outbox SET status=?,updated=?,error=? WHERE id=?',
                                       (CANCELED,stamp(),'Rappel devenu sans objet (tâche, date, responsable ou mode modifié).',row['id']))
                     row = c.execute('''SELECT * FROM mail_outbox WHERE status=? AND next_attempt<=?
-                        AND (kind='creation' OR ?) ORDER BY (kind='creation') DESC,id LIMIT 1''',
+                        AND (kind IN ('creation','document') OR ?) ORDER BY (kind IN ('creation','document')) DESC,id LIMIT 1''',
                                     (PENDING,epoch,now.hour>=self.config.hour)).fetchone()
                     if row is None:
                         break
@@ -209,8 +236,8 @@ class ReminderService:
                               (CANCELED,'Rappel devenu sans objet avant remise à Outlook.',stamp(),row['id']))
             if c.execute('SELECT 1 FROM mail_outbox WHERE status=?',(SENDING,)).fetchone():
                 return {'job':None}
-            row=c.execute('''SELECT * FROM mail_outbox WHERE status=? AND (kind='creation' OR ?)
-                ORDER BY (kind='creation') DESC,id LIMIT 1''',(PENDING,now.hour>=self.config.hour)).fetchone()
+            row=c.execute('''SELECT * FROM mail_outbox WHERE status=? AND (kind IN ('creation','document') OR ?)
+                ORDER BY (kind IN ('creation','document')) DESC,id LIMIT 1''',(PENDING,now.hour>=self.config.hour)).fetchone()
             if row is None:
                 return {'job':None}
             row=self.refresh_creation(c,row,today)

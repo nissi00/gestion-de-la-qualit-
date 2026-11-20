@@ -501,6 +501,8 @@ class QualityServerUITests(unittest.TestCase):
             raise errors[0]
 
     def test_real_mainwindow_creates_edits_revises_restores_and_handles_expired_session(self):
+        # Keep exercising the legacy form against a compatible server. The generated-file flow has dedicated tests.
+        self.window.quality_panel.snapshot['features'].remove('document_workflow')
         window = self.window
         registry = window.quality_panel
         window.nav_quality.setChecked(True)

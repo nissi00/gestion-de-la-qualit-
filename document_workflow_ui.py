@@ -1,0 +1,206 @@
+"""Un formulaire documentaire réutilisé depuis le registre et le planning."""
+import uuid
+from pathlib import Path
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLineEdit, QComboBox, QCheckBox,
+                               QFileDialog, QMessageBox, QVBoxLayout, QHBoxLayout, QInputDialog)
+from core import Error
+from widgets import Form, label, button, table
+from quality_ui import QualityForm, coded_combo, combo, day, iso_date
+from document_workflow import ROLES, LABELS
+from document_generation import FORMATS, digest
+from document_files import DocumentFiles
+from shared_files import portable_folder
+
+
+def open_file(location, parent=None):
+    if not QDesktopServices.openUrl(QUrl.fromLocalFile(location)):
+        raise Error('Impossible d’ouvrir le fichier partagé. Vérifiez l’accès au dossier et Word/Excel.')
+
+
+class WorkflowForm(QualityForm):
+    def __init__(self, api, parent, snapshot, document=None, task=None, revision=False):
+        self.api=api; self.snapshot=snapshot; self.document=document; self.task=task; self.revision=revision
+        self.request_key=str(uuid.uuid4()); self.op=None; self.saved_id=None
+        title='Nouvelle révision' if revision else 'Modifier le document' if document else 'Nouveau document'
+        super().__init__(title,'Le fichier est créé dans le dossier partagé. Le circuit documentaire reste hors du Gantt.',parent)
+        current=document or {}; wf=current.get('workflow') or {}; catalogs=snapshot['settings']['catalogs']
+        if not task and wf.get('task_id'):
+            task=next((t for t in snapshot.get('tasks',[]) if t['id']==wf['task_id']),None)
+            self.task=task
+        options=api.request('/quality/workflow/options'); people=options['users']
+        if current:self.form.addRow('Référence',label(current['reference']))
+        self.doc_type=coded_combo([t for t in catalogs['types'] if t['code'] in FORMATS],current.get('doc_type',''))
+        self.process_code=coded_combo(catalogs['processes'],current.get('process_code',''))
+        self.title=QLineEdit(current.get('title','')); self.indice=QLineEdit(current.get('indice','A'))
+        if revision:
+            from quality import next_index
+            self.indice.setText(next_index(current['indice']))
+        self.indice.setEnabled(not document or revision); self.doc_type.setEnabled(not bool(document))
+        self.format=QComboBox(); self.doc_type.currentIndexChanged.connect(self.update_formats)
+        self.update_formats(); self.format.setCurrentIndex(max(0,self.format.findData(wf.get('format','docx')))); self.format.setEnabled(not bool(document))
+        self.effect_date=QLineEdit(day(current.get('effect_date',''))); self.effect_date.setPlaceholderText('jj/mm/aaaa')
+        self.classification=combo(catalogs['classifications'],current.get('classification','Interne'))
+        for caption,widget in [('Type *',self.doc_type),('Processus *',self.process_code),('Nom *',self.title),('Indice *',self.indice),
+                               ('Format *',self.format),("Date d’effet *",self.effect_date),('Classification *',self.classification)]: self.form.addRow(caption,widget)
+        self.role_fields={}
+        captions={'writer':'Rédacteur','verifier':'Vérificateur','approver':'Approbateur'}
+        for role,due in zip(ROLES,('writing_due','review_due','approval_due')):
+            person=QComboBox(); person.addItem('Choisir…',None)
+            for user in people: person.addItem(user['name']+' — '+user['email'],user['id'])
+            selected=wf.get(role+'_id',task.get('assignee') if task and role=='writer' else options['user_id'] if role=='writer' else None)
+            person.setCurrentIndex(max(0,person.findData(selected)))
+            function=QLineEdit(wf.get(role+'_function','')); deadline=QLineEdit(day(wf.get(due,''))); deadline.setPlaceholderText('jj/mm/aaaa')
+            self.form.addRow(captions[role]+' *',person); self.form.addRow('Fonction *',function); self.form.addRow('Échéance '+captions[role].lower()+' *',deadline)
+            self.role_fields[role]=(person,function,deadline,due)
+        if wf:
+            self.form.addRow('Dates réalisées',label('Rédaction : '+(day(wf.get('written_date')) or '—')+' · Vérification : '+(day(wf.get('verified_date')) or '—')+' · Approbation : '+(day(wf.get('approved_date')) or '—'),'subtitle',True))
+        self.delivery=QComboBox(); self.delivery.addItem('Livrable attendu — terminer la tâche après approbation',True); self.delivery.addItem('Document support — conserver la tâche indépendante',False)
+        self.delivery.setCurrentIndex(0 if wf.get('delivery',True) else 1)
+        if task:
+            self.form.addRow('Tâche',label(task['title'],'subtitle',True)); self.form.addRow('Rôle du document',self.delivery)
+            self.delivery.currentIndexChanged.connect(self.update_writer); self.update_writer()
+        self.folder=QLineEdit('')
+        if current:
+            import ntpath
+            self.folder.setText(ntpath.dirname(current['location']))
+        self.folder.setPlaceholderText(r'\\serveur\partage\dossier')
+        self.form.addRow('Dossier partagé *',self.folder); self.form.addRow('',button('Choisir le dossier partagé…',self.browse))
+        self.location=QLineEdit(current.get('location','')); self.location.setReadOnly(True); self.location.setPlaceholderText('Renseigné automatiquement après la création du fichier')
+        self.form.addRow('Emplacement GED / lien',self.location)
+        self.notify=QCheckBox('Envoyer un message aux destinataires'); self.notify.setChecked(wf.get('notify',False)); self.form.addRow(self.notify)
+        self.form.addRow(label('Seul l’intervenant de l’étape active est averti. Les dates réalisées sont renseignées lors de la validation dans l’application.','subtitle',True))
+        self.comment=QLineEdit()
+        if revision:self.form.addRow('Description de la révision *',self.comment)
+        self.extra_state=None
+        if hasattr(parent,'structure'): parent.structure.form_fields(self,document)
+        else:
+            from register_ui import editor
+            self.extra_state=api.request('/quality/structure');self.register_fields=[]
+            extras=self.extra_state['native_values'].get(str(current.get('id')), {})
+            master=next(s for s in self.extra_state['layout']['sheets'] if s['id']=='native-master')
+            for col in master['columns']:
+                if not col.get('native'):
+                    widget=editor(col,extras.get(col['id'],''));self.form.addRow(col['label']+' *',widget);self.register_fields.append((col,widget))
+        self.buttons.button(QDialogButtonBox.Save).setText('Créer le fichier et enregistrer' if not document else 'Enregistrer le document')
+
+    def report_error(self,error):
+        Form.report_error(self,error)
+
+    def update_formats(self):
+        self.format.clear()
+        for fmt in FORMATS.get(self.doc_type.currentData(),()): self.format.addItem('Word (.docx)' if fmt=='docx' else 'Excel (.xlsx)',fmt)
+
+    def update_writer(self):
+        person=self.role_fields['writer'][0]; delivery=self.delivery.currentData()
+        if delivery:person.setCurrentIndex(max(0,person.findData(self.task['assignee'])))
+        person.setEnabled(not delivery)
+
+    def browse(self):
+        path=QFileDialog.getExistingDirectory(self,'Dossier du serveur commun',self.folder.text())
+        if path:
+            try:self.folder.setText(portable_folder(path))
+            except Error as error:self.report_error(error)
+
+    def payload(self):
+        result=dict(request_key=self.request_key,kind='revise' if self.revision else 'edit' if self.document else 'create',
+                    doc_type=self.doc_type.currentData(),process_code=self.process_code.currentData(),title=self.title.text().strip(),
+                    indice=self.indice.text().strip(),format=self.format.currentData(),effect_date=iso_date(self.effect_date.text()),
+                    classification=self.classification.currentText(),folder=portable_folder(self.folder.text()),notify=self.notify.isChecked(),comment=self.comment.text())
+        for role,(person,function,deadline,due) in self.role_fields.items():
+            result[role+'_id']=person.currentData(); result[role+'_function']=function.text().strip(); result[due]=iso_date(deadline.text())
+        if self.document:result.update(document_id=self.document['id'],version=self.document['version'],workflow_version=self.document['workflow']['version'])
+        if self.task:result.update(task_id=self.task['id'],delivery=self.delivery.currentData())
+        if hasattr(self.owner,'structure'): self.owner.structure.form_payload(self,result)
+        elif self.extra_state and self.register_fields:
+            from register_ui import input_value
+            result['layout_version']=self.extra_state['layout']['version']
+            result['register_values']={col['id']:input_value(widget,col) for col,widget in self.register_fields}
+            missing=[col['label'] for col,_ in self.register_fields if result['register_values'][col['id']] in ('',None)]
+            if missing:raise Error('Champs obligatoires : '+', '.join(missing)+'.')
+        return result
+
+    def save(self):
+        try:
+            if self.op is None:
+                self.op=self.api.request('/quality/workflow/prepare',self.payload())
+                self.scroll.widget().setEnabled(False)
+            result=DocumentFiles(self.api).execute(self.op)
+            self.saved_id=result['id']; self.location.setText(self.op['payload']['destination']); self.accept()
+        except (Error,ValueError) as error:
+            self.report_error(error if isinstance(error,Error) else Error('Saisissez des dates valides au format jj/mm/aaaa.'))
+            if self.op:self.buttons.button(QDialogButtonBox.Save).setText('Reprendre l’enregistrement')
+
+    def reject(self):
+        if self.op:
+            answer=QMessageBox.question(self,'Opération en cours','Conserver cette opération pour la reprendre plus tard ?\nChoisir Non annule l’opération et rétablit le fichier si son contenu n’a pas changé.',QMessageBox.Yes|QMessageBox.No|QMessageBox.Cancel,QMessageBox.Yes)
+            if answer==QMessageBox.Cancel:return
+            if answer==QMessageBox.No:
+                try:DocumentFiles(self.api).cancel(self.op)
+                except Error as error:self.report_error(error);return
+            QDialog.reject(self)
+        else:super().reject()
+
+
+class WorkflowDialog(QDialog):
+    def __init__(self,api,did,parent):
+        super().__init__(parent); self.api=api; self.did=did; self.changed=False
+        self.setWindowTitle('Circuit documentaire'); self.resize(780,560); self.layout=QVBoxLayout(self)
+        self.refresh()
+
+    def refresh(self):
+        while self.layout.count():
+            item=self.layout.takeAt(0)
+            if item.widget():item.widget().deleteLater()
+        self.data=self.api.request(f'/quality/documents/{self.did}/workflow'); doc=self.data['document']; wf=self.data['workflow']
+        self.layout.addWidget(label(doc['reference']+' — '+doc['title'],'cardTitle',True)); self.layout.addWidget(label('Étape : '+LABELS[wf['stage']],'subtitle'))
+        self.layout.addWidget(label('\n'.join(doc[r]+' · '+wf[r+'_function']+' · échéance '+day(wf[d]) for r,d in zip(ROLES,('writing_due','review_due','approval_due'))),'subtitle',True))
+        self.layout.addWidget(label('Rédigé : '+(day(wf['written_date']) or '—')+' · Vérifié : '+(day(wf['verified_date']) or '—')+' · Approuvé : '+(day(wf['approved_date']) or '—'),'subtitle',True))
+        self.layout.addWidget(button('Ouvrir le fichier',self.open))
+        if self.data['can_act']:
+            captions=dict(writing='Rédaction terminée',review='Valider la vérification',approval='Approuver')
+            self.layout.addWidget(button(captions[wf['stage']],lambda:self.transition('advance'),True))
+            if wf['stage']!='writing':self.layout.addWidget(button('Demander des corrections',lambda:self.transition('correct')))
+        self.layout.addWidget(label('Enregistrez et fermez Word/Excel avant de confirmer une étape.','subtitle',True))
+        self.layout.addWidget(table(['Date','Intervenant','Action','Commentaire'],[(e['created'],e['actor'] or 'Système',e['action'],e['comment']) for e in self.data['events']]),1)
+        self.error=label('','error',True);self.layout.addWidget(self.error)
+        self.layout.addWidget(button('Fermer',self.accept))
+
+    def open(self):
+        try:open_file(self.data['document']['location'],self)
+        except Error as error:self.error.setText(str(error))
+
+    def transition(self,kind):
+        comment=''
+        if kind=='correct':
+            comment,ok=QInputDialog.getMultiLineText(self,'Corrections demandées','Précisez les corrections à apporter :')
+            if not ok:return
+        else:
+            if QMessageBox.question(self,'Confirmer l’étape','Le fichier est-il enregistré et fermé ? Confirmer la fin de cette étape ?',QMessageBox.Yes|QMessageBox.Cancel,QMessageBox.Cancel)!=QMessageBox.Yes:return
+        try:
+            doc=self.data['document']; wf=self.data['workflow']
+            op=self.api.request('/quality/workflow/prepare',dict(kind=kind,request_key=str(uuid.uuid4()),document_id=self.did,version=doc['version'],workflow_version=wf['version'],comment=comment))
+            DocumentFiles(self.api).execute(op); self.changed=True; self.refresh()
+        except Error as error:
+            Form.report_error(self,error)
+            if error.status not in (401,428):self.error.setText(str(error)+' Reprenez une opération interrompue depuis le registre qualité si nécessaire.')
+
+
+def resume_operations(api,parent):
+    pending=api.request('/quality/workflow/pending')
+    if not pending:
+        QMessageBox.information(parent,'Opérations documentaires','Aucune opération à reprendre.'); return
+    for op in pending:
+        name=op['payload']['meta']['reference']+' — '+op['payload']['meta']['title']
+        answer=QMessageBox.question(parent,'Opération documentaire',name+'\nReprendre l’enregistrement ?\nNon : annuler cette opération.',QMessageBox.Yes|QMessageBox.No|QMessageBox.Cancel,QMessageBox.Yes)
+        if answer==QMessageBox.Cancel:break
+        try:
+            client=DocumentFiles(api)
+            if answer==QMessageBox.Yes:client.execute(op)
+            else:client.cancel(op)
+        except Error as error:QMessageBox.warning(parent,'Reprise documentaire',str(error)); break
+
+
+def open_workflow(api,did,parent):
+    dialog=WorkflowDialog(api,did,parent);dialog.exec();return dialog.changed

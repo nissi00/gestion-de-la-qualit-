@@ -83,6 +83,14 @@ de rétablir le fichier précédent lors d’une annulation. Un fichier différe
 présent à destination n’est jamais écrasé à la création. Une opération suspendue
 verrouille sa fiche jusqu’à sa reprise ou son annulation.
 
+Si le fichier a changé pendant une tentative suspendue, la reprise propose de
+conserver le fichier actuel et d’annuler seulement cette tentative. Les versions
+de reprise sont conservées sur le poste et le circuit est débloqué ; aucune étape
+n’est validée par cette annulation. Un document modifié après la rédaction ou la
+vérification doit repasser par une demande de corrections avant de poursuivre.
+Cette correction de reprise est côté client et utilise le protocole du serveur
+0.2.50, sans migration supplémentaire.
+
 ## Données existantes
 
 Les fiches antérieures conservent leurs fichiers, affectations et liens. Aucun

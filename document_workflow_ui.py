@@ -10,7 +10,7 @@ from widgets import Form, label, button, table
 from quality_ui import QualityForm, coded_combo, combo, day, iso_date
 from document_workflow import ROLES, LABELS
 from document_generation import FORMATS, digest
-from document_files import DocumentFiles
+from document_files import DocumentFiles,FileConflict
 from shared_files import portable_folder
 
 
@@ -197,9 +197,34 @@ def resume_operations(api,parent):
         if answer==QMessageBox.Cancel:break
         try:
             client=DocumentFiles(api)
-            if answer==QMessageBox.Yes:client.execute(op)
-            else:client.cancel(op)
+            if answer==QMessageBox.Yes:
+                result=client.execute(op)
+                if result.get('cancellation'):show_cancellation(parent,result['cancellation'])
+            else:show_cancellation(parent,client.cancel(op))
+        except FileConflict as error:
+            answer=QMessageBox.question(parent,'Fichier partagé modifié',str(error)+
+                '\n\nConserver le fichier actuel et annuler uniquement la tentative en attente ?'
+                '\nLes étapes déjà enregistrées resteront dans le circuit.',QMessageBox.Yes|QMessageBox.Cancel,QMessageBox.Cancel)
+            if answer==QMessageBox.Yes:
+                try:show_cancellation(parent,client.cancel(op))
+                except Error as failure:QMessageBox.warning(parent,'Annulation documentaire',str(failure))
+            break
         except Error as error:QMessageBox.warning(parent,'Reprise documentaire',str(error)); break
+
+
+def show_cancellation(parent,result):
+    if result['state']=='committed':
+        QMessageBox.information(parent,'Opération documentaire','Cette opération était déjà enregistrée. Actualisez le circuit documentaire.')
+    elif result.get('preserved_current'):
+        if result.get('file_missing'):
+            message='Tentative annulée. Le fichier partagé est introuvable ; les copies de reprise ont été conservées sur ce poste.'
+        else:
+            message='Tentative annulée. Le fichier actuel et ses modifications sont conservés. Les copies de reprise restent disponibles sur ce poste.'
+        if result.get('new_document'):
+            message+='\n\nLa fiche de cette création n’a pas été enregistrée. Le fichier conservé reste dans le dossier partagé.'
+        else:
+            message+='\n\nRouvrez le circuit documentaire. Si le fichier a changé depuis la rédaction ou la vérification, demandez des corrections avant de poursuivre les validations.'
+        QMessageBox.information(parent,'Circuit débloqué',message)
 
 
 def open_workflow(api,did,parent):

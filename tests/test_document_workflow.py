@@ -13,7 +13,7 @@ from xml.etree import ElementTree as ET
 from unittest.mock import patch
 from core import Store, Error
 from document_generation import generate, digest, FORMATS, W, S, filename
-from document_files import DocumentFiles
+from document_files import DocumentFiles,FileConflict
 from mailer import MailConfig
 from reminder_service import ReminderService
 from task_mail import PENDING, CANCELED
@@ -102,6 +102,96 @@ class WorkflowTests(unittest.TestCase):
         with self.store.connect() as c:
             self.assertEqual(c.execute('SELECT COUNT(*) FROM quality_documents').fetchone()[0],1)
             self.assertEqual(c.execute('SELECT COUNT(*) FROM document_events').fetchone()[0],1)
+
+    @staticmethod
+    def edited_word(data):
+        source=ZipFile(io.BytesIO(data));out=io.BytesIO()
+        with ZipFile(out,'w',ZIP_DEFLATED) as target:
+            for item in source.infolist():
+                raw=source.read(item.filename)
+                if item.filename=='word/document.xml':raw=raw.replace(b'</w:body>',b'<w:p><w:r><w:t>MODIFICATION A CONSERVER</w:t></w:r></w:p></w:body>')
+                target.writestr(item,raw)
+        return out.getvalue()
+
+    def pending_review_conflict(self):
+        # Same scenario as PO-RSE: one writer/verifier and a different approver.
+        did=self.create(doc_type='PO',process_code='RSE',writer_id=2,verifier_id=2,approver_id=4)
+        self.transition(did,2);snapshot=self.store.workflow.snapshot('2',did);doc=snapshot['document'];wf=snapshot['workflow']
+        op=self.store.workflow.prepare('2',dict(kind='advance',request_key=str(uuid.uuid4()),document_id=did,version=doc['version'],workflow_version=wf['version']))
+        client=self.files(2);path=self.resolve(doc['location']);atomic=client._atomic
+        def locked(destination,data):
+            if destination==path:raise PermissionError('Word encore ouvert')
+            return atomic(destination,data)
+        with patch.object(client,'_atomic',side_effect=locked),self.assertRaises(Error):client.execute(op)
+        changed=self.edited_word(path.read_bytes());path.write_bytes(changed)
+        return did,op,client,path,changed
+
+    def test_changed_file_resume_can_cancel_without_overwriting_and_then_finish_same_person_review(self):
+        did,op,client,path,changed=self.pending_review_conflict()
+        with self.assertRaises(FileConflict):client.execute(op)
+        before=self.store.workflow.snapshot('2',did)
+        result=client.cancel(op);self.assertEqual(result['state'],'canceled');self.assertTrue(result['preserved_current'])
+        self.assertEqual(path.read_bytes(),changed);self.assertEqual(self.store.workflow.pending('2'),[])
+        journal=client.root/op['id'];self.assertEqual((journal/'current.office').read_bytes(),changed)
+        self.assertTrue((journal/'before.office').is_file());self.assertTrue((journal/'after.office').is_file())
+        self.assertEqual(json.loads((journal/'cancellation.json').read_text(encoding='utf-8'))['observed_digest'],digest(changed))
+        after=self.store.workflow.snapshot('2',did)
+        self.assertEqual(after['workflow'],before['workflow']);self.assertEqual(after['events'],before['events'])
+        self.transition(did,2,'correct','Reprendre le document modifié')
+        self.transition(did,2);self.transition(did,2);self.transition(did,4)
+        final=self.store.workflow.snapshot('1',did);self.assertEqual(final['workflow']['stage'],'approved')
+        self.assertTrue(b'MODIFICATION A CONSERVER' in ZipFile(path).read('word/document.xml'))
+
+    def test_cancel_response_loss_is_idempotent_and_preserves_recovery_copies(self):
+        did,op,client,path,changed=self.pending_review_conflict();request=client.api.request;dropped=False
+        def drop(path,data=None):
+            nonlocal dropped
+            result=request(path,data)
+            if path.endswith('/cancel') and data.get('rollback_complete') and not dropped:
+                dropped=True;raise Error('Reponse perdue',503)
+            return result
+        with patch.object(client.api,'request',side_effect=drop),self.assertRaises(Error):client.cancel(op)
+        self.assertEqual(path.read_bytes(),changed);self.assertEqual(client.cancel(op)['state'],'canceled')
+        self.assertEqual(path.read_bytes(),changed);self.assertTrue((client.root/op['id']/'current.office').exists())
+        self.assertEqual(self.store.workflow.pending('2'),[])
+
+    def test_committed_operation_retry_does_not_overwrite_later_word_changes(self):
+        op=self.store.workflow.prepare('1',self.data());api=API(self.store);client=DocumentFiles(api,self.journal,self.resolve);api.drop_commit=True
+        with self.assertRaises(Error):client.execute(op)
+        path=self.resolve(op['payload']['destination']);changed=self.edited_word(path.read_bytes());path.write_bytes(changed)
+        result=client.execute(op);self.assertTrue(result['ok']);self.assertEqual(path.read_bytes(),changed)
+        with self.store.connect() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM document_events').fetchone()[0],1)
+
+    def test_canceled_uncommitted_creation_keeps_modified_file_without_creating_a_record(self):
+        op=self.store.workflow.prepare('1',self.data());api=API(self.store);client=DocumentFiles(api,self.journal,self.resolve);request=api.request
+        def fail(endpoint,data=None):
+            if endpoint.endswith('/commit'):raise Error('Serveur indisponible',503)
+            return request(endpoint,data)
+        with patch.object(api,'request',side_effect=fail),self.assertRaises(Error):client.execute(op)
+        path=self.resolve(op['payload']['destination']);changed=self.edited_word(path.read_bytes());path.write_bytes(changed)
+        result=client.cancel(op);self.assertTrue(result['preserved_current']);self.assertTrue(result['new_document'])
+        self.assertEqual(path.read_bytes(),changed);self.assertEqual(self.store.workflow.pending('1'),[])
+        with self.store.connect() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM quality_documents').fetchone()[0],0)
+
+    def test_case_only_filename_change_cancellation_restores_instead_of_deleting_existing_file(self):
+        did=self.create(title='DocumentCas');snapshot=self.store.workflow.snapshot('1',did);doc=snapshot['document'];wf=snapshot['workflow']
+        original=self.resolve(doc['location']);lower=original.with_name(original.name.lower());original.rename(lower);before=lower.read_bytes()
+        # Model the case-insensitive mapping used by Windows paths on every CI OS.
+        resolve=lambda value:self.share/ntpath.basename(value).lower()
+        api=API(self.store);client=DocumentFiles(api,self.journal,resolve);request=api.request
+        data=self.data(kind='edit',document_id=did,version=doc['version'],workflow_version=wf['version'],title='DOCUMENTCAS')
+        op=self.store.workflow.prepare('1',data)
+        def fail(endpoint,data=None):
+            if endpoint.endswith('/commit'):raise Error('Serveur indisponible',503)
+            return request(endpoint,data)
+        with patch.object(api,'request',side_effect=fail),self.assertRaises(Error):client.execute(op)
+        self.assertNotEqual(lower.read_bytes(),before);client.cancel(op)
+        self.assertTrue(lower.is_file());self.assertEqual(lower.read_bytes(),before)
+
+    def test_missing_shared_file_cancellation_keeps_recovery_copies_without_recreating_it(self):
+        did,op,client,path,changed=self.pending_review_conflict();path.unlink()
+        result=client.cancel(op);self.assertTrue(result['file_missing']);self.assertFalse(path.exists())
+        self.assertTrue((client.root/op['id']/'before.office').exists());self.assertEqual(self.store.workflow.pending('2'),[])
     def test_cancel_restores_uncommitted_metadata_patch(self):
         did=self.create();snapshot=self.store.workflow.snapshot('2',did);d=snapshot['document'];wf=snapshot['workflow'];path=self.resolve(d['location']);original=path.read_bytes()
         op=self.store.workflow.prepare('2',dict(kind='advance',request_key=str(uuid.uuid4()),document_id=did,version=d['version'],workflow_version=wf['version']))

@@ -15,6 +15,12 @@ from core import Error
 from document_generation import generate, digest
 
 
+class FileConflict(Error):
+    """Le fichier a changé ; une reprise doit préserver la version du partage."""
+    def __init__(self,message):
+        super().__init__(message,409)
+
+
 class DocumentFiles:
     def __init__(self, api, root=None, resolve=None):
         self.api=api; self.resolve=resolve or Path
@@ -48,8 +54,8 @@ class DocumentFiles:
         if op['state']=='committed': return op['result']
         if op['state']=='canceled': raise Error('Cette opération est annulée.',409)
         if op['state']=='canceling':
-            self.cancel(op)
-            return {'ok':True,'canceled':True,'id':(op['payload'].get('old') or {}).get('id')}
+            result=self.cancel(op)
+            return {'ok':True,'canceled':True,'id':(op['payload'].get('old') or {}).get('id'),'cancellation':result}
         ident=op['id']; p=op['payload']; folder=self._journal(ident)
         destination=self.resolve(p['destination']); source=self.resolve(p['source']) if p['source'] else None
         record=folder/'journal.json'; staged=folder/'after.office'; backup=folder/'before.office'
@@ -74,16 +80,22 @@ class DocumentFiles:
                 if source:self._atomic(backup,before)
                 self._atomic(record,json.dumps(journal).encode('utf-8'))
             proof={k:journal[k] for k in ('before_digest','after_digest')}
-            self.api.request('/quality/workflow/operations/'+ident+'/intent',proof)
+            latest=self.api.request('/quality/workflow/operations/'+ident+'/intent',proof)
+            # A lost commit response must never replay a file write after another
+            # actor has continued the circuit or changed the document.
+            if latest['state']=='committed':
+                self._atomic(folder/'receipt.json',json.dumps(latest['result']).encode())
+                for name in ('after.office','before.office','journal.json'):(folder/name).unlink(missing_ok=True)
+                return latest['result']
             current=digest(destination.read_bytes()) if destination.is_file() else None
             if current!=journal['after_digest']:
                 if source and destination==source:
-                    if current!=journal['before_digest']: raise Error('Le fichier partagé a changé. Aucun remplacement effectué ; reprenez depuis la fiche.',409)
+                    if current!=journal['before_digest']: raise FileConflict('Le fichier partagé a changé depuis la préparation de cette tentative. Aucun remplacement effectué.')
                     self._atomic(destination,after)
                 else:
-                    if destination.exists(): raise Error('Un fichier différent existe à destination. Aucun remplacement effectué.',409)
+                    if destination.exists(): raise FileConflict('Un fichier différent existe à destination. Aucun remplacement effectué.')
                     # Source must not change while a revision/new filename is prepared.
-                    if source and digest(source.read_bytes())!=journal['before_digest']: raise Error('Le fichier source a changé depuis la préparation.',409)
+                    if source and digest(source.read_bytes())!=journal['before_digest']: raise FileConflict('Le fichier source a changé depuis la préparation. Aucun remplacement effectué.')
                     self._create(destination,after)
             if digest(destination.read_bytes())!=journal['after_digest']: raise Error('La vérification du fichier créé a échoué.',409)
             result=self.api.request('/quality/workflow/operations/'+ident+'/commit',{'after_digest':journal['after_digest']})
@@ -96,23 +108,46 @@ class DocumentFiles:
             raise Error('Impossible de terminer l’opération sur le fichier partagé. Enregistrez et fermez Word/Excel, vérifiez le dossier puis reprenez l’opération. '+str(error))
 
     def cancel(self,op):
-        """Rollback only the exact bytes this operation wrote, before releasing the lock."""
+        """Annule la tentative en préservant les modifications extérieures."""
+        try:return self._cancel(op)
+        except Error:raise
+        except (OSError,ValueError,KeyError) as error:
+            raise Error('Impossible de terminer l’annulation. Fermez Word/Excel puis reprenez cette opération. '+str(error))
+
+    def _cancel(self,op):
         latest=self.api.request('/quality/workflow/operations/'+op['id']+'/cancel',{})
-        if latest['state']=='committed':return latest
+        if latest['state'] in ('committed','canceled'):return latest
         folder=self._journal(op['id']); record=folder/'journal.json'
+        preserved=False; missing=False
         if not record.exists() and latest['after_digest']:
             destination=self.resolve(op['payload']['destination'])
             if destination.exists() and digest(destination.read_bytes())==latest['after_digest']:
                 raise Error('L’annulation doit être terminée depuis le poste disposant du journal de reprise.',409)
         if record.exists():
-            j=json.loads(record.read_text()); destination=self.resolve(j['destination'])
-            if destination.is_file() and digest(destination.read_bytes())==j['after_digest']:
-                if j['source']==j['destination']:
-                    self._atomic(destination,(folder/'before.office').read_bytes())
+            j=json.loads(record.read_text(encoding='utf-8')); destination=self.resolve(j['destination'])
+            if j['destination']!=op['payload']['destination'] or j['source']!=op['payload']['source']:
+                raise Error('Le journal local ne correspond pas à cette opération.',409)
+            source=self.resolve(j['source']) if j['source'] else None
+            in_place=source is not None and source==destination
+            current=destination.read_bytes() if destination.is_file() else None
+            current_hash=digest(current) if current is not None else None
+            if current_hash==j['after_digest']:
+                if in_place:
+                    before=(folder/'before.office').read_bytes()
+                    if digest(before)!=j['before_digest']:raise Error('La copie de reprise est endommagée. Le fichier partagé est conservé.',409)
+                    self._atomic(destination,before)
                 else: destination.unlink()
-            elif destination.exists() and j['source']==j['destination'] and digest(destination.read_bytes())!=j['before_digest']:
-                raise Error('Le fichier a été modifié depuis cette opération. Annulation automatique impossible ; conservez le journal de reprise.',409)
+            elif (in_place and current_hash!=j['before_digest']) or (not in_place and destination.exists()):
+                # The operation never owns these new bytes. Preserve the share,
+                # keep the before/after journal and snapshot the observed file.
+                preserved=True; missing=current is None
+                if current is not None:self._atomic(folder/'current.office',current)
+                self._atomic(folder/'cancellation.json',json.dumps(dict(operation_id=op['id'],
+                    destination=j['destination'],source=j['source'],before_digest=j['before_digest'],
+                    after_digest=j['after_digest'],observed_digest=current_hash,preserved_current=True,
+                    file_missing=missing),ensure_ascii=False).encode('utf-8'))
         result=self.api.request('/quality/workflow/operations/'+op['id']+'/cancel',{'rollback_complete':True})
         # Do not remove evidence until the server confirms cancellation.
-        for name in ('journal.json','after.office','before.office'): (folder/name).unlink(missing_ok=True)
-        return result
+        if not preserved:
+            for name in ('journal.json','after.office','before.office'): (folder/name).unlink(missing_ok=True)
+        return dict(result,preserved_current=preserved,file_missing=missing,new_document=op['payload']['kind']=='create')

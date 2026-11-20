@@ -63,3 +63,26 @@ class WorkflowUITests(unittest.TestCase):
         form=WorkflowForm(self.api,self.host,self.store.quality.snapshot('1',None));form.save()
         self.assertNotEqual(form.result(),QDialog.Accepted);self.assertTrue(form.error.text());self.assertEqual(list(self.share.iterdir()),[])
         QDialog.reject(form);form.deleteLater()
+
+    def test_conflict_dialog_can_preserve_file_and_release_operation(self):
+        from document_workflow_ui import resume_operations
+        from document_files import FileConflict
+        from unittest.mock import MagicMock
+        pending=dict(id='test',payload={'meta':{'reference':'PO-RSE-002','title':'teste000'}})
+        api=MagicMock();api.request.return_value=[pending]
+        client=MagicMock();client.execute.side_effect=FileConflict('Fichier partagé modifié')
+        client.cancel.return_value={'state':'canceled','preserved_current':True}
+        with patch('document_workflow_ui.DocumentFiles',return_value=client),patch.object(QMessageBox,'question',side_effect=[QMessageBox.Yes,QMessageBox.Yes]),patch.object(QMessageBox,'information') as info:
+            resume_operations(api,self.host)
+        client.cancel.assert_called_once_with(pending)
+        self.assertIn('conserv',info.call_args.args[2]);self.assertIn('corrections',info.call_args.args[2])
+
+    def test_conflict_dialog_keeps_pending_when_cancellation_is_declined(self):
+        from document_workflow_ui import resume_operations
+        from document_files import FileConflict
+        from unittest.mock import MagicMock
+        pending=dict(id='test',payload={'meta':{'reference':'PO-RSE-002','title':'teste000'}})
+        api=MagicMock();api.request.return_value=[pending]
+        client=MagicMock();client.execute.side_effect=FileConflict('Fichier partagé modifié')
+        with patch('document_workflow_ui.DocumentFiles',return_value=client),patch.object(QMessageBox,'question',side_effect=[QMessageBox.Yes,QMessageBox.Cancel]):resume_operations(api,self.host)
+        client.cancel.assert_not_called()

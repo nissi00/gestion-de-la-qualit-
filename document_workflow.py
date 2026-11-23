@@ -300,7 +300,7 @@ class DocumentWorkflow:
                     if not other and (not predecessor or predecessor['status']=='Terminée') and t['status'] not in ('Terminée','Annulée'):
                         c.execute("UPDATE tasks SET status='Terminée',progress=100,version=version+1 WHERE id=?",(t['id'],))
                         self.store.audit(c,u['id'],meta['pid'],'Tâche terminée après approbation du livrable '+meta['reference'])
-                self.notify(c,did,wf)
+                if p['kind'] != 'protect': self.notify(c,did,wf)
                 result=dict(ok=True,id=did,reference=meta['reference'])
                 c.execute("UPDATE document_operations SET did=?,state='committed',result=?,updated=? WHERE id=?",(did,json.dumps(result),now,ident))
             else: raise Error('Action inconnue.')

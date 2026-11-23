@@ -132,10 +132,11 @@ class WorkflowTests(unittest.TestCase):
 
     def test_legacy_word_mode_is_enabled_without_resetting_dates_or_sending_mail(self):
         from word_review import SCHEME
-        self.service()
+        service=self.service()
         did=self.create(notify=True);self.transition(did,2)
         before=self.store.workflow.snapshot('3',did)
         with self.store.connect() as c:mail_count=c.execute('SELECT COUNT(*) FROM mail_outbox').fetchone()[0]
+        service.close()  # Opening a document must not depend on the mail service.
         self.comments_transition(did,3,'protect')
         after=self.store.workflow.snapshot('3',did)
         for key in ('stage','cycle','serial','written_date','verified_date','approved_date'):

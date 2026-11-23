@@ -10,13 +10,35 @@ from widgets import Form, label, button, table
 from quality_ui import QualityForm, coded_combo, combo, day, iso_date
 from document_workflow import ROLES, LABELS
 from document_generation import FORMATS, digest
-from document_files import DocumentFiles,FileConflict
+from document_files import DocumentFiles,FileConflict,ContentChanged
 from shared_files import portable_folder
+from word_review import SCHEME
 
 
 def open_file(location, parent=None):
     if not QDesktopServices.openUrl(QUrl.fromLocalFile(location)):
         raise Error('Impossible d’ouvrir le fichier partagé. Vérifiez l’accès au dossier et Word/Excel.')
+
+
+def open_document(api, did, parent=None):
+    """Recharge le circuit avant toute ouverture ; aucun mode éditable de secours."""
+    current = api.request(f'/quality/documents/{did}/workflow')
+    wf = current['workflow']; changed = False
+    if wf['format'] != 'docx' or current.get('word_comments') != SCHEME:
+        open_file(current['document']['location'],parent)
+        return False
+    active = current['can_act']
+    if active and wf['stage'] in ('review','approval') and wf.get('content_scheme') != SCHEME:
+        doc = current['document']
+        operation = api.request('/quality/workflow/prepare',dict(kind='protect',word_comments=SCHEME,
+            request_key=str(uuid.uuid4()),document_id=did,version=doc['version'],workflow_version=wf['version']))
+        DocumentFiles(api).execute(operation)
+        current = api.request(f'/quality/documents/{did}/workflow'); wf = current['workflow']
+        active = current['can_act']; changed = True
+    mode = ('edit' if wf['stage']=='writing' else 'comments') if active else 'read'
+    from word_open import open_word
+    open_word(current['document']['location'],mode)
+    return changed
 
 
 class WorkflowForm(QualityForm):
@@ -30,6 +52,7 @@ class WorkflowForm(QualityForm):
             task=next((t for t in snapshot.get('tasks',[]) if t['id']==wf['task_id']),None)
             self.task=task
         options=api.request('/quality/workflow/options'); people=options['users']
+        self.comments_scheme=options.get('word_comments')
         if current:self.form.addRow('Référence',label(current['reference']))
         self.doc_type=coded_combo([t for t in catalogs['types'] if t['code'] in FORMATS],current.get('doc_type',''))
         self.process_code=coded_combo(catalogs['processes'],current.get('process_code',''))
@@ -110,6 +133,7 @@ class WorkflowForm(QualityForm):
                     classification=self.classification.currentText(),folder=portable_folder(self.folder.text()),notify=self.notify.isChecked(),comment=self.comment.text())
         for role,(person,function,deadline,due) in self.role_fields.items():
             result[role+'_id']=person.currentData(); result[role+'_function']=function.text().strip(); result[due]=iso_date(deadline.text())
+        if self.comments_scheme == SCHEME: result['word_comments']=SCHEME
         if self.document:result.update(document_id=self.document['id'],version=self.document['version'],workflow_version=self.document['workflow']['version'])
         if self.task:result.update(task_id=self.task['id'],delivery=self.delivery.currentData())
         if hasattr(self.owner,'structure'): self.owner.structure.form_payload(self,result)
@@ -130,6 +154,8 @@ class WorkflowForm(QualityForm):
             self.saved_id=result['id']; self.location.setText(self.op['payload']['destination']); self.accept()
         except (Error,ValueError) as error:
             self.report_error(error if isinstance(error,Error) else Error('Saisissez des dates valides au format jj/mm/aaaa.'))
+            if isinstance(error,ContentChanged):
+                self.op=None;self.request_key=str(uuid.uuid4());self.scroll.widget().setEnabled(True)
             if self.op:self.buttons.button(QDialogButtonBox.Save).setText('Reprendre l’enregistrement')
 
     def reject(self):
@@ -150,14 +176,19 @@ class WorkflowDialog(QDialog):
         self.refresh()
 
     def refresh(self):
+        data=self.api.request(f'/quality/documents/{self.did}/workflow')
         while self.layout.count():
             item=self.layout.takeAt(0)
             if item.widget():item.widget().deleteLater()
-        self.data=self.api.request(f'/quality/documents/{self.did}/workflow'); doc=self.data['document']; wf=self.data['workflow']
+        self.data=data; doc=self.data['document']; wf=self.data['workflow']
         self.layout.addWidget(label(doc['reference']+' — '+doc['title'],'cardTitle',True)); self.layout.addWidget(label('Étape : '+LABELS[wf['stage']],'subtitle'))
         self.layout.addWidget(label('\n'.join(doc[r]+' · '+wf[r+'_function']+' · échéance '+day(wf[d]) for r,d in zip(ROLES,('writing_due','review_due','approval_due'))),'subtitle',True))
         self.layout.addWidget(label('Rédigé : '+(day(wf['written_date']) or '—')+' · Vérifié : '+(day(wf['verified_date']) or '—')+' · Approuvé : '+(day(wf['approved_date']) or '—'),'subtitle',True))
-        self.layout.addWidget(button('Ouvrir le fichier',self.open))
+        comments = wf['format']=='docx' and self.data.get('word_comments')==SCHEME
+        caption = ('Ouvrir Word — rédaction' if wf['stage']=='writing' else 'Ouvrir Word — commentaires') if comments and self.data['can_act'] else 'Ouvrir Word — lecture seule' if comments else 'Ouvrir le fichier'
+        self.layout.addWidget(button(caption,self.open))
+        if comments and wf['stage'] in ('review','approval') and self.data['can_act']:
+            self.layout.addWidget(label('Ajoutez vos commentaires dans Word (Révision → Nouveau commentaire), puis enregistrez et fermez Word. Le contenu est protégé. Pour le modifier, demandez des corrections.','subtitle',True))
         if self.data['can_act']:
             captions=dict(writing='Rédaction terminée',review='Valider la vérification',approval='Approuver')
             self.layout.addWidget(button(captions[wf['stage']],lambda:self.transition('advance'),True))
@@ -168,8 +199,15 @@ class WorkflowDialog(QDialog):
         self.layout.addWidget(button('Fermer',self.accept))
 
     def open(self):
-        try:open_file(self.data['document']['location'],self)
-        except Error as error:self.error.setText(str(error))
+        before=self.data['document']['version'];failure=None
+        try:
+            if open_document(self.api,self.did,self):self.changed=True
+        except Error as error:failure=error
+        try:
+            self.refresh();self.changed |= self.data['document']['version']!=before
+        except Error as error:
+            if failure is None:failure=error
+        if failure:self.error.setText(str(failure))
 
     def transition(self,kind):
         comment=''
@@ -180,11 +218,13 @@ class WorkflowDialog(QDialog):
             if QMessageBox.question(self,'Confirmer l’étape','Le fichier est-il enregistré et fermé ? Confirmer la fin de cette étape ?',QMessageBox.Yes|QMessageBox.Cancel,QMessageBox.Cancel)!=QMessageBox.Yes:return
         try:
             doc=self.data['document']; wf=self.data['workflow']
-            op=self.api.request('/quality/workflow/prepare',dict(kind=kind,request_key=str(uuid.uuid4()),document_id=self.did,version=doc['version'],workflow_version=wf['version'],comment=comment))
+            data=dict(kind=kind,request_key=str(uuid.uuid4()),document_id=self.did,version=doc['version'],workflow_version=wf['version'],comment=comment)
+            if self.data.get('word_comments')==SCHEME:data['word_comments']=SCHEME
+            op=self.api.request('/quality/workflow/prepare',data)
             DocumentFiles(self.api).execute(op); self.changed=True; self.refresh()
         except Error as error:
             Form.report_error(self,error)
-            if error.status not in (401,428):self.error.setText(str(error)+' Reprenez une opération interrompue depuis le registre qualité si nécessaire.')
+            if error.status not in (401,428):self.error.setText(str(error)+('' if isinstance(error,ContentChanged) else ' Reprenez une opération interrompue depuis le registre qualité si nécessaire.'))
 
 
 def resume_operations(api,parent):

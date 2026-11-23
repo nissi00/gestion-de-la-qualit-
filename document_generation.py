@@ -156,6 +156,9 @@ def _word(data, meta):
                         for child in list(nodes[0].childNodes):nodes[0].removeChild(child)
                         nodes[0].appendChild(doc.createTextNode(value))
                 raw=doc.toxml(encoding='utf-8')
+            elif item.filename == 'word/settings.xml' and meta.get('word_comments'):
+                from word_review import set_protection
+                raw = set_protection(raw, meta['stage'])
             target.writestr(item, raw)
     return out.getvalue()
 

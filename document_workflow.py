@@ -9,6 +9,7 @@ from core import Error, stamp
 from quality import FIELDS, _date, _string, _reference, _integer
 from document_generation import FORMATS, filename
 from shared_files import shared_folder
+from word_review import SCHEME
 
 ROLES = ('writer', 'verifier', 'approver')
 STAGES = ('writing', 'review', 'approval', 'approved')
@@ -55,7 +56,7 @@ class DocumentWorkflow:
         with self.store.connect() as c:
             user = self.store.user(c, token)
             return dict(users=[dict(r) for r in c.execute('SELECT id,name,email FROM users WHERE active=1 ORDER BY name')],
-                        formats=FORMATS,user_id=user['id'])
+                        formats=FORMATS,user_id=user['id'],word_comments=SCHEME)
 
     @staticmethod
     def load(c, did):
@@ -81,7 +82,7 @@ class DocumentWorkflow:
             wf = self.load(c,did)
             if not wf: raise Error('Cette fiche est antérieure au circuit documentaire.',409)
             events = [dict(r) for r in c.execute('SELECT e.id,e.action,e.comment,e.created,u.name AS actor FROM document_events e LEFT JOIN users u ON u.id=e.uid WHERE e.did=? ORDER BY e.id DESC',(did,))]
-            return dict(document=doc,workflow=wf,events=events,
+            return dict(document=doc,workflow=wf,events=events,word_comments=SCHEME,
                         can_act=self.actor(wf)==user['id'] and self.available(c,doc,wf))
 
     def pending(self, token):
@@ -122,23 +123,31 @@ class DocumentWorkflow:
     def prepare(self, token, data):
         key = _string(data.get('request_key',''),'request_key',True,100)
         kind = data.get('kind','create')
-        if kind not in ('create','edit','revise','advance','correct'): raise Error('Opération documentaire inconnue.')
+        if kind not in ('create','edit','revise','advance','correct','protect'): raise Error('Opération documentaire inconnue.')
+        comments = data.get('word_comments')
+        if comments not in (None, SCHEME): raise Error('Version du mode commentaires Word inconnue. Mettez le client à jour.',409)
         with self.store.connect() as c:
             c.execute('BEGIN IMMEDIATE'); u = self.store.user(c,token); q = self.store.quality
             previous = c.execute('SELECT * FROM document_operations WHERE uid=? AND request_key=?',(u['id'],key)).fetchone()
             if previous: return self.operation(previous)
             old = q._document(c,None,_integer(data.get('document_id'),'document_id')) if kind!='create' else None
             oldwf = self.load(c,old['id']) if old else None
+            if oldwf and oldwf.get('content_scheme') == SCHEME and comments != SCHEME:
+                raise Error('Ce circuit utilise les commentaires Word. Mettez le client Tech Process à jour.',409)
             if old:
                 if not oldwf: raise Error('Cette fiche importée ne possède pas de fichier généré par le circuit.',409)
                 self.locked(c,old['id']); q._version(data,old)
                 if data.get('workflow_version') != oldwf['version']: raise Error('Le circuit a changé. Rechargez la fiche.',409)
                 if not self.available(c,old,oldwf): raise Error('Le contexte documentaire est archivé ou annulé.',409)
-            if kind in ('advance','correct'):
+            if kind in ('advance','correct','protect'):
                 if self.actor(oldwf) != u['id']: raise Error('Cette action est réservée à l’intervenant de l’étape active.',403)
                 meta = dict(old); wf = dict(oldwf); stage = wf['stage']
                 if stage=='approved': raise Error('Le document est déjà approuvé.',409)
-                if kind=='correct':
+                if kind == 'protect':
+                    if stage not in ('review','approval') or wf['format'] != 'docx' or comments != SCHEME:
+                        raise Error('Le mode commentaires est réservé à la vérification et à l’approbation Word.')
+                    comment = ''
+                elif kind=='correct':
                     if stage=='writing': raise Error('La rédaction est déjà active.')
                     comment = _string(data.get('comment',''),'comment',True,2000)
                     wf.update(stage='writing',cycle=wf['cycle']+1)
@@ -147,7 +156,7 @@ class DocumentWorkflow:
                     comment = ''
                     wf[DATES[stage]] = date.today().isoformat()
                     wf['stage'] = STAGES[STAGES.index(stage)+1]
-                wf['serial'] += 1
+                if kind != 'protect': wf['serial'] += 1
             else:
                 meta = q._metadata(dict(data,status='En rédaction',location=(old or {}).get('location','')),q._get_settings(c,None),old)
                 for field in ('title','indice','effect_date','classification'):
@@ -189,16 +198,18 @@ class DocumentWorkflow:
                 wf['revision_description']=comment if kind=='revise' else (oldwf or {}).get('revision_description','Création initiale')
                 wf['revision_sequence']=(oldwf or {}).get('revision_sequence',1)+(1 if kind=='revise' else 0)
             meta['status'] = STATUS[wf['stage']]
+            use_comments = comments == SCHEME and wf['format'] == 'docx'
             process = next((r['label'] for r in q._get_settings(c,None)['catalogs']['processes'] if r['code']==meta['process_code']),meta['process_code'])
             meta.update({k:v for k,v in wf.items() if k not in ('version',)})
             meta.update(process_label=process,revision_description=wf.get('revision_description','Création initiale'),operation_kind=kind)
+            meta['word_comments'] = use_comments
             folder = shared_folder(data.get('folder',ntpath.dirname(old['location']) if old else ''))
             try: destination = ntpath.join(folder,filename(meta))
             except ValueError as error: raise Error(str(error))
-            if kind in ('advance','correct'): destination = old['location']
+            if kind in ('advance','correct','protect'): destination = old['location']
             meta['location'] = destination
             payload = dict(kind=kind,meta=meta,workflow=wf,old=old,old_workflow=oldwf,
-                           source=old['location'] if old else '',destination=destination,comment=comment,
+                           source=old['location'] if old else '',destination=destination,comment=comment,word_comments=use_comments,
                            register_data={k:data[k] for k in ('layout_version','register_values') if k in data})
             ident = str(uuid.uuid4()); now = stamp()
             c.execute('INSERT INTO document_operations(id,uid,did,request_key,payload,created,updated) VALUES(?,?,?,?,?,?,?)',
@@ -224,7 +235,22 @@ class DocumentWorkflow:
                 if not isinstance(before,str) or not isinstance(after,str) or not re.fullmatch('[0-9a-f]{64}',after) or (before and not re.fullmatch('[0-9a-f]{64}',before)):
                     raise Error('Empreintes de fichier invalides.')
                 if bool(before) != bool(old): raise Error('Le fichier source est requis pour cette opération.')
-                if old and p['kind']=='advance' and p['old_workflow']['stage'] in ('review','approval') and before!=p['old_workflow']['file_digest']:
+                content = data.get('word_content')
+                if p.get('word_comments'):
+                    valid_digest = lambda value: isinstance(value,str) and re.fullmatch('[0-9a-f]{64}',value)
+                    if not isinstance(content,dict) or content.get('scheme') != SCHEME or not valid_digest(content.get('after')) or (old and not valid_digest(content.get('before'))) or (not old and content.get('before') != ''):
+                        raise Error('Empreinte du contenu Word requise. Mettez le client Tech Process à jour.',409)
+                    check = old and p['old_workflow']['stage'] in ('review','approval','approved') and wf['stage'] != 'writing'
+                    if check:
+                        previous = p['old_workflow']
+                        same = content['before'] == previous.get('content_digest') if previous.get('content_scheme') == SCHEME else before == previous['file_digest']
+                        if not same:
+                            raise Error('Le contenu du document a changé depuis la dernière étape. Demandez des corrections pour revenir en rédaction. Les commentaires seuls sont autorisés.',409)
+                    if row['state'] == 'intent' and p.get('content_after') != content['after']:
+                        raise Error('Cette opération possède déjà une autre empreinte de contenu.',409)
+                    p['content_after'] = content['after']
+                    c.execute('UPDATE document_operations SET payload=? WHERE id=?',(json.dumps(p,ensure_ascii=False),ident))
+                elif old and p['kind']=='advance' and p['old_workflow']['stage'] in ('review','approval') and before!=p['old_workflow']['file_digest']:
                     raise Error('Le fichier a changé depuis la dernière étape. Demandez des corrections pour reprendre sa vérification.',409)
                 if row['state']=='intent' and (before!=row['before_digest'] or after!=row['after_digest']): raise Error('Cette opération possède déjà une autre empreinte.',409)
                 c.execute("UPDATE document_operations SET state='intent',before_digest=?,after_digest=?,updated=? WHERE id=?",(before,after,stamp(),ident))
@@ -235,7 +261,7 @@ class DocumentWorkflow:
                     if current['version']!=old['version'] or currentwf['version']!=p['old_workflow']['version']:
                         raise Error('La fiche a changé pendant l’opération ; reprenez cette opération avant de continuer.',409)
                     if not self.available(c,current,currentwf): raise Error('Le contexte documentaire est archivé ou annulé.',409)
-                    if p['kind'] in ('advance','correct') and self.actor(currentwf)!=u['id']: raise Error('L’intervenant actif a changé.',403)
+                    if p['kind'] in ('advance','correct','protect') and self.actor(currentwf)!=u['id']: raise Error('L’intervenant actif a changé.',403)
                 if wf.get('task_id'):
                     task,_=self.store.task_access(c,u,wf['task_id'],p['kind']=='create')
                     if task['archived'] or task['status']=='Annulée': raise Error('La tâche associée est archivée ou annulée.',409)
@@ -251,6 +277,8 @@ class DocumentWorkflow:
                                   (meta['pid'],meta['reference'],meta['number'],*(meta[k] for k in FIELDS),u['id'],now,now)).lastrowid
                 q._reserve(c,meta['pid'],meta['reference'],did)
                 wf=dict(wf,file_digest=row['after_digest']); wf.pop('version',None)
+                if p.get('word_comments'):
+                    wf.update(content_scheme=SCHEME,content_digest=p['content_after'])
                 c.execute('INSERT INTO document_workflows(did,data) VALUES(?,?) ON CONFLICT(did) DO UPDATE SET data=excluded.data,version=version+1',(did,json.dumps(wf,ensure_ascii=False)))
                 if wf.get('task_id'):
                     link=c.execute('INSERT OR IGNORE INTO quality_task_links(tid,did,created_by,created_at) VALUES(?,?,?,?)',(wf['task_id'],did,u['id'],now))
@@ -259,7 +287,7 @@ class DocumentWorkflow:
                     q._history(c,meta['pid'],did,dict(meta,old_reference=old['reference'],nature=p['comment'] or 'Changement de référence',reason='Révision'),u['id'],u['name'],old)
                 self.store.register.save_native(c,u,meta['pid'],did,p.get('register_data',{}))
                 c.execute('INSERT INTO document_events(did,uid,action,comment,created,snapshot) VALUES(?,?,?,?,?,?)',
-                          (did,u['id'],p['kind']+' : '+LABELS[wf['stage']],p['comment'],now,json.dumps(dict(meta,**wf),ensure_ascii=False)))
+                          (did,u['id'],('Mode commentaires' if p['kind']=='protect' else p['kind'])+' : '+LABELS[wf['stage']],p['comment'],now,json.dumps(dict(meta,**wf),ensure_ascii=False)))
                 self.store.audit(c,u['id'],meta['pid'],'Document '+meta['reference']+' — '+LABELS[wf['stage']])
                 if wf['stage']=='approved' and wf.get('delivery') and wf.get('task_id'):
                     t=c.execute('SELECT * FROM tasks WHERE id=?',(wf['task_id'],)).fetchone()

@@ -11,14 +11,22 @@ from pathlib import Path
 import tempfile
 from zipfile import BadZipFile
 from xml.parsers.expat import ExpatError
+from xml.etree.ElementTree import ParseError
 from core import Error
 from document_generation import generate, digest
+from word_review import content_digest, SCHEME
 
 
 class FileConflict(Error):
     """Le fichier a changé ; une reprise doit préserver la version du partage."""
     def __init__(self,message):
         super().__init__(message,409)
+
+
+class ContentChanged(Error):
+    """Refus avant écriture : la tentative préparée peut être libérée immédiatement."""
+    def __init__(self):
+        super().__init__('Le contenu du document a changé depuis la dernière étape. Demandez des corrections pour revenir en rédaction. Les commentaires seuls sont autorisés.',409)
 
 
 class DocumentFiles:
@@ -74,12 +82,20 @@ class DocumentFiles:
                 if not destination.parent.is_dir(): raise Error('Le dossier partagé est inaccessible. Vérifiez vos droits et le réseau.')
                 if (not source or destination!=source) and destination.exists(): raise Error('Un fichier porte déjà ce nom. Aucun fichier n’a été remplacé.',409)
                 before=source.read_bytes() if source else b''
+                previous = p.get('old_workflow') or {}
+                if p.get('word_comments') and source and previous.get('stage') in ('review','approval','approved') and p['workflow']['stage'] != 'writing':
+                    same = content_digest(before) == previous.get('content_digest') if previous.get('content_scheme') == SCHEME else digest(before) == previous.get('file_digest')
+                    if not same:
+                        self.cancel(op)
+                        raise ContentChanged()
                 after=generate(p['meta'],before if source else None)
                 journal=dict(destination=p['destination'],source=p['source'],before_digest=digest(before) if source else '',after_digest=digest(after))
                 self._atomic(staged,after)
                 if source:self._atomic(backup,before)
                 self._atomic(record,json.dumps(journal).encode('utf-8'))
             proof={k:journal[k] for k in ('before_digest','after_digest')}
+            if p.get('word_comments'):
+                proof['word_content'] = dict(scheme=SCHEME,before=content_digest(before) if source else '',after=content_digest(after))
             latest=self.api.request('/quality/workflow/operations/'+ident+'/intent',proof)
             # A lost commit response must never replay a file write after another
             # actor has continued the circuit or changed the document.
@@ -104,7 +120,7 @@ class DocumentFiles:
             staged.unlink(missing_ok=True); backup.unlink(missing_ok=True); record.unlink(missing_ok=True)
             return result['result']
         except Error: raise
-        except (OSError,ValueError,KeyError,BadZipFile,ExpatError) as error:
+        except (OSError,ValueError,KeyError,BadZipFile,ExpatError,ParseError) as error:
             raise Error('Impossible de terminer l’opération sur le fichier partagé. Enregistrez et fermez Word/Excel, vérifiez le dossier puis reprenez l’opération. '+str(error))
 
     def cancel(self,op):

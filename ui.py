@@ -586,6 +586,11 @@ class MainWindow(QMainWindow):
         if not selected:return
         kind,did=selected
         if kind=='quality':
+            document=next((d for d in self.detail.get('registry_documents',[]) if d['id']==did),None)
+            if document and document.get('workflow'):
+                from document_workflow_ui import open_document
+                open_document(self.api,did,self)
+                return
             data=self.api.request(f'/processes/{self.pid}/quality/documents/{did}/location')
             from shared_files import shared_path
             path=Path(shared_path(data['location']))
@@ -704,8 +709,8 @@ class MainWindow(QMainWindow):
             def open_document_file():
                 selected=selected_document()
                 if selected:
-                    from document_workflow_ui import open_file
-                    open_file(selected['location'],self)
+                    from document_workflow_ui import open_document
+                    open_document(self.api,selected['id'],self)
             listing.cellDoubleClicked.connect(lambda *_:self.action(process_document)());doc_layout.addWidget(listing,1)
             actions=QHBoxLayout();actions.addWidget(button('Ouvrir le fichier',self.action(open_document_file)));actions.addWidget(button('Traiter / historique',self.action(process_document)));doc_layout.addLayout(actions)
             tabs.addTab(page,f'Mes documents à traiter ({len(documents)})')

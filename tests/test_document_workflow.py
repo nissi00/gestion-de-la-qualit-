@@ -68,6 +68,12 @@ class WorkflowTests(unittest.TestCase):
         snapshot=self.store.workflow.snapshot(str(uid),did);d=snapshot['document'];wf=snapshot['workflow']
         op=self.store.workflow.prepare(str(uid),dict(kind=kind,request_key=str(uuid.uuid4()),document_id=did,version=d['version'],workflow_version=wf['version'],comment=comment))
         return self.files(uid).execute(op)
+    def comments_transition(self,did,uid,kind='advance',comment=''):
+        from word_review import SCHEME
+        snap=self.store.workflow.snapshot(str(uid),did)
+        op=self.store.workflow.prepare(str(uid),dict(kind=kind,word_comments=SCHEME,request_key=str(uuid.uuid4()),
+            document_id=did,version=snap['document']['version'],workflow_version=snap['workflow']['version'],comment=comment))
+        return self.files(uid).execute(op)
     def service(self,mode='live',provider='graph'):
         guid='12345678-1234-1234-1234-123456789abc'
         config=MailConfig(mode=mode,provider=provider,tenant=guid,client=guid,sender='sender@example.test',test_recipient='test@example.test',secret='x'*43,hour=23)
@@ -84,6 +90,79 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(current['document']['status'],'En vigueur');self.assertFalse(current['can_act'])
         with self.store.connect() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0],before)
         self.assertEqual(len(current['events']),4)
+
+    def test_word_comments_can_be_saved_in_review_and_approval_then_corrected(self):
+        from word_review import SCHEME,W
+        from test_word_review import written_document,commented_document
+        did=self.create(word_comments=SCHEME)
+        snap=self.store.workflow.snapshot('2',did);path=self.resolve(snap['document']['location'])
+        path.write_bytes(written_document(path.read_bytes()))
+        self.comments_transition(did,2)
+        path.write_bytes(commented_document(path.read_bytes(),modern=True))
+        comments=ZipFile(path).read('word/comments.xml')
+        self.comments_transition(did,3)
+        snap=self.store.workflow.snapshot('4',did)
+        self.assertEqual(snap['workflow']['stage'],'approval');self.assertTrue(snap['workflow']['verified_date'])
+        self.assertEqual(ZipFile(path).read('word/comments.xml'),comments)
+        # The approver requests a correction; comments remain available to the writer.
+        self.comments_transition(did,4,'correct','Voir les commentaires dans Word.')
+        snap=self.store.workflow.snapshot('2',did);self.assertEqual(snap['workflow']['stage'],'writing')
+        self.assertEqual(snap['workflow']['verified_date'],'')
+        settings=ET.fromstring(ZipFile(path).read('word/settings.xml'))
+        self.assertIsNone(settings.find('{'+W+'}documentProtection'))
+        path.write_bytes(self.edited_word(path.read_bytes()))
+        for uid in (2,3,4):self.comments_transition(did,uid)
+        self.assertEqual(self.store.workflow.snapshot('1',did)['workflow']['stage'],'approved')
+        self.assertEqual(ZipFile(path).read('word/comments.xml'),comments)
+        self.assertIn(b'MODIFICATION A CONSERVER',ZipFile(path).read('word/document.xml'))
+        self.assertEqual(ET.fromstring(ZipFile(path).read('word/settings.xml')).find('{'+W+'}documentProtection').get('{'+W+'}edit'),'readOnly')
+
+    def test_word_body_change_refuses_validation_without_leaving_a_lock(self):
+        from word_review import SCHEME
+        from document_files import ContentChanged
+        did=self.create(word_comments=SCHEME);self.comments_transition(did,2)
+        snap=self.store.workflow.snapshot('3',did);path=self.resolve(snap['document']['location'])
+        changed=self.edited_word(path.read_bytes());path.write_bytes(changed)
+        with self.assertRaises(ContentChanged):self.comments_transition(did,3)
+        self.assertEqual(path.read_bytes(),changed)
+        self.assertEqual(self.store.workflow.pending('3'),[])
+        self.assertEqual(self.store.workflow.snapshot('3',did)['workflow']['stage'],'review')
+        self.comments_transition(did,3,'correct','Corriger ce contenu.')
+        self.assertEqual(self.store.workflow.snapshot('2',did)['workflow']['stage'],'writing')
+
+    def test_legacy_word_mode_is_enabled_without_resetting_dates_or_sending_mail(self):
+        from word_review import SCHEME
+        service=self.service()
+        did=self.create(notify=True);self.transition(did,2)
+        before=self.store.workflow.snapshot('3',did)
+        with self.store.connect() as c:mail_count=c.execute('SELECT COUNT(*) FROM mail_outbox').fetchone()[0]
+        service.close()  # Opening a document must not depend on the mail service.
+        self.comments_transition(did,3,'protect')
+        after=self.store.workflow.snapshot('3',did)
+        for key in ('stage','cycle','serial','written_date','verified_date','approved_date'):
+            self.assertEqual(before['workflow'][key],after['workflow'][key])
+        self.assertEqual(after['workflow']['content_scheme'],SCHEME)
+        with self.store.connect() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM mail_outbox').fetchone()[0],mail_count)
+        with self.assertRaisesRegex(Error,'client.*jour'):self.transition(did,3)
+
+    def test_server_checks_content_proof_and_rejects_old_or_changed_proofs(self):
+        from word_review import SCHEME,content_digest
+        did=self.create(word_comments=SCHEME);self.comments_transition(did,2)
+        snap=self.store.workflow.snapshot('3',did);path=self.resolve(snap['document']['location'])
+        op=self.store.workflow.prepare('3',dict(kind='advance',word_comments=SCHEME,request_key=str(uuid.uuid4()),
+            document_id=did,version=snap['document']['version'],workflow_version=snap['workflow']['version']))
+        before=path.read_bytes();after=generate(op['payload']['meta'],before)
+        proof=dict(before_digest=digest(before),after_digest=digest(after))
+        with self.assertRaisesRegex(Error,'Empreinte du contenu Word'):
+            self.store.workflow.update_operation('3',op['id'],'intent',proof)
+        proof['word_content']=dict(scheme=SCHEME,before='0'*64,after=content_digest(after))
+        with self.assertRaisesRegex(Error,'contenu.*changé'):
+            self.store.workflow.update_operation('3',op['id'],'intent',proof)
+        proof['word_content']['before']=content_digest(before)
+        self.store.workflow.update_operation('3',op['id'],'intent',proof)
+        proof['word_content']['after']='1'*64
+        with self.assertRaisesRegex(Error,'autre empreinte'):
+            self.store.workflow.update_operation('3',op['id'],'intent',proof)
     def test_process_roles_distinct_dates_and_formats_enforced(self):
         for changes in [dict(writer_id=3),dict(verifier_id=4),dict(writing_due='2026-11-26'),dict(approval_due=''),dict(doc_type='FTE',format='docx'),dict(writer_function=''),dict(writer_id=True)]:
             with self.assertRaises(Error,msg=str(changes)):self.store.workflow.prepare('1',self.data(**changes))

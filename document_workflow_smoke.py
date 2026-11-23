@@ -7,6 +7,7 @@ from document_files import DocumentFiles,FileConflict
 from document_generation import FORMATS,generate,digest
 from document_workflow_ui import WorkflowForm,WorkflowDialog
 from transport import Client
+from word_review import SCHEME,content_digest
 
 
 def check(api,window,root):
@@ -33,7 +34,7 @@ def check(api,window,root):
         dialog=WorkflowDialog(actor,did,window);assert dialog.data['can_act'];dialog.close();dialog.deleteLater()
         snap=actor.request(f'/quality/documents/{did}/workflow');d=snap['document'];wf=snap['workflow']
         assert any(item['id']==did for item in actor.request('/dashboard')['document_actions'])
-        operation=actor.request('/quality/workflow/prepare',dict(kind='advance',request_key=str(uuid.uuid4()),document_id=did,version=d['version'],workflow_version=wf['version']))
+        operation=actor.request('/quality/workflow/prepare',dict(kind='advance',word_comments=SCHEME,request_key=str(uuid.uuid4()),document_id=did,version=d['version'],workflow_version=wf['version']))
         DocumentFiles(actor,Path(root)/'document-journal',resolve).execute(operation)
         actor.logout()
     current=api.request(f'/quality/documents/{did}/workflow')
@@ -58,7 +59,7 @@ def check_recovery(api,window,root):
     operation=api.request('/quality/workflow/prepare',form.payload());did=client.execute(operation)['id']
     def prepare():
         current=api.request(f'/quality/documents/{did}/workflow')
-        return api.request('/quality/workflow/prepare',dict(kind='advance',request_key=str(uuid.uuid4()),document_id=did,
+        return api.request('/quality/workflow/prepare',dict(kind='advance',word_comments=SCHEME,request_key=str(uuid.uuid4()),document_id=did,
             version=current['document']['version'],workflow_version=current['workflow']['version']))
     client.execute(prepare());operation=prepare();path=resolve(operation['payload']['destination']);changed=None
     def racing_request(endpoint,data=None):
@@ -83,5 +84,56 @@ def check_recovery(api,window,root):
     assert path.read_bytes()==changed and (client.root/operation['id']/'current.office').read_bytes()==changed
     assert not api.request('/quality/workflow/pending')
     state=api.request(f'/quality/documents/{did}/workflow');assert state['workflow']['stage']=='review' and not state['workflow']['verified_date']
+    QDialog.reject(form);form.deleteLater()
+    return True
+
+
+def check_comments(api,window,root):
+    """Client compilé : annotation Word sauvegardée, correction puis approbation."""
+    import io
+    from xml.dom import minidom
+    from zipfile import ZipFile,ZIP_DEFLATED
+    from word_review import W,R,REL,CT
+    from word_open import open_word
+    from types import SimpleNamespace
+    form=WorkflowForm(api,window,api.request('/quality'))
+    form.doc_type.setCurrentIndex(form.doc_type.findData('PO'));form.process_code.setCurrentIndex(form.process_code.findData('RSE'))
+    form.title.setText('Commentaires fictifs');form.effect_date.setText('23/11/2026');form.folder.setText(r'\\partage-test\documents\controles')
+    for role in ('writer','verifier','approver'):
+        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(api.user['id']));function.setText('Fonction test');deadline.setText('25/11/2026')
+    folder=Path(root)/'comment-files';folder.mkdir();resolve=lambda path:folder/ntpath.basename(path)
+    files=DocumentFiles(api,Path(root)/'comment-journal',resolve)
+    operation=api.request('/quality/workflow/prepare',form.payload());did=files.execute(operation)['id']
+    path=resolve(operation['payload']['destination'])
+    def transition(kind='advance'):
+        current=api.request(f'/quality/documents/{did}/workflow')
+        op=api.request('/quality/workflow/prepare',dict(kind=kind,word_comments=SCHEME,request_key=str(uuid.uuid4()),document_id=did,
+            version=current['document']['version'],workflow_version=current['workflow']['version'],comment='Voir commentaire Word' if kind=='correct' else ''))
+        files.execute(op)
+    transition();before=path.read_bytes();source=ZipFile(io.BytesIO(before));output=io.BytesIO()
+    with ZipFile(output,'w',ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            raw=source.read(item.filename)
+            if item.filename=='word/document.xml':
+                doc=minidom.parseString(raw);paragraph=doc.getElementsByTagNameNS(W,'p')[0]
+                start=doc.createElementNS(W,'w:commentRangeStart');start.setAttributeNS(W,'w:id','0');paragraph.insertBefore(start,paragraph.firstChild)
+                end=doc.createElementNS(W,'w:commentRangeEnd');end.setAttributeNS(W,'w:id','0');paragraph.appendChild(end)
+                run=doc.createElementNS(W,'w:r');ref=doc.createElementNS(W,'w:commentReference');ref.setAttributeNS(W,'w:id','0');run.appendChild(ref);paragraph.appendChild(run)
+                raw=doc.toxml(encoding='utf-8')
+            elif item.filename=='word/_rels/document.xml.rels':
+                doc=minidom.parseString(raw);rel=doc.createElementNS(REL,'Relationship')
+                for key,val in dict(Id='rIdComment',Type=R+'/comments',Target='comments.xml').items():rel.setAttribute(key,val)
+                doc.documentElement.appendChild(rel);raw=doc.toxml(encoding='utf-8')
+            elif item.filename=='[Content_Types].xml':
+                doc=minidom.parseString(raw);node=doc.createElementNS(CT,'Override');node.setAttribute('PartName','/word/comments.xml');node.setAttribute('ContentType','application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml');doc.documentElement.appendChild(node);raw=doc.toxml(encoding='utf-8')
+            target.writestr(item,raw)
+        target.writestr('word/comments.xml',f'<w:comments xmlns:w="{W}"><w:comment w:id="0" w:author="Test"><w:p><w:r><w:t>Préciser ce passage</w:t></w:r></w:p></w:comment></w:comments>')
+    annotated=output.getvalue();assert digest(before)!=digest(annotated) and content_digest(before)==content_digest(annotated)
+    path.write_bytes(annotated);transition();transition('correct')
+    for _ in range(3):transition()
+    current=api.request(f'/quality/documents/{did}/workflow');assert current['workflow']['stage']=='approved'
+    assert b'Pr' in ZipFile(path).read('word/comments.xml')
+    # Confirm that the controlled-opening module is present in the executable.
+    open_word(str(path),'read',runner=lambda *a,**kw:SimpleNamespace(returncode=0,stdout=b'{"ok":true}'))
     QDialog.reject(form);form.deleteLater()
     return True

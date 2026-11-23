@@ -71,10 +71,55 @@ au nouveau nom en conservant le précédent. Les changements de métadonnées de
 ou d’intervenants réactivent la rédaction. **Nouvelle révision** crée une copie au
 nouvel indice ; l’ancien fichier est conservé.
 
-Le fichier doit être enregistré et fermé avant chaque validation. Si son empreinte
-change après la rédaction ou la vérification, l’étape suivante demande une reprise
-par corrections. Ce contrôle détecte un changement de fichier ; il ne constitue
-pas une surveillance permanente du partage ni une signature électronique.
+Le fichier doit être enregistré et fermé avant chaque validation. Pour Excel, un
+changement de fichier après la rédaction ou la vérification demande une reprise
+par corrections. Pour Word, les commentaires peuvent être enregistrés pendant la
+vérification et l’approbation, selon le fonctionnement ci-dessous. Ces contrôles
+ne constituent pas une surveillance permanente du partage ni une signature électronique.
+
+### Commentaires dans Word
+
+| Étape et intervenant connecté | Ouverture depuis le circuit, le planning ou Mon activité |
+| --- | --- |
+| Rédaction, rédacteur actif | Modification du contenu |
+| Vérification, vérificateur actif | Commentaires uniquement ; texte, tableaux et images protégés |
+| Approbation, approbateur actif | Commentaires uniquement ; texte, tableaux et images protégés |
+| Autre intervenant ou document approuvé | Lecture seule |
+
+Le vérificateur ou l’approbateur sélectionne le passage dans Word, puis utilise
+**Révision → Nouveau commentaire**. Il enregistre et ferme Word avant de valider
+l’étape ou de demander des corrections dans Tech Process. Les commentaires restent
+dans le fichier lors des changements d’étape. Une demande de corrections retire
+la protection de rédaction ; le rédacteur retrouve les remarques dans Word et
+peut modifier le contenu avant une nouvelle vérification.
+
+Une empreinte du contenu Word compare texte, structure, tableaux, images, styles
+du document et liens. Les annotations, leurs ancrages et styles propres, les
+statistiques Office et certains identifiants de sauvegarde ne changent pas cette
+empreinte. Les éléments inconnus restent contrôlés : une différence non reconnue
+entraîne un refus, plutôt qu'une validation permissive. Une modification du contenu
+refuse l'étape, conserve le fichier et libère la tentative afin de permettre une
+demande de corrections directement. Le SHA du fichier complet reste utilisé pour
+éviter les écrasements lors d'une écriture ou d'une reprise interrompue.
+
+Les anciens circuits Word sont activés à leur première ouverture par l’intervenant
+actif en vérification/approbation, seulement si leur fichier correspond encore à
+l’empreinte enregistrée. Cette activation garde l’étape, les dates et les mails
+existants. Sinon, une demande de corrections permet de reprendre la rédaction.
+Les fiches sans circuit ne sont pas converties automatiquement.
+
+Cette évolution nécessite le client **et** le serveur compatibles (`word_comments`,
+protocole `word-comments-v1`). Un ancien client est refusé sur un circuit ayant
+activé ce mode. Avec un serveur antérieur, le nouveau client conserve l’ancien
+fonctionnement et ne présente pas le mode commentaires. L'ouverture contrôlée
+nécessite Windows et Microsoft Word installé ; en cas d'échec elle ne bascule pas
+silencieusement vers une ouverture modifiable.
+
+La protection Word limite les erreurs d'édition ; elle ne remplace pas les droits
+du partage réseau. Elle n'est pas un mécanisme de confidentialité ni une signature.
+Les tests automatisés couvrent les fichiers, le protocole, l'interface et le client
+compilé. Le rendu réel du mode commentaires et l'ouverture COM restent à essayer
+dans une session Windows équipée de Word avant déploiement général.
 
 Une interruption laisse une opération reprenable : **Reprendre une opération** dans
 le registre qualité, sous le même compte et de préférence sur le poste de départ.

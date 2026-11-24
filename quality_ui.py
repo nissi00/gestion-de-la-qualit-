@@ -16,7 +16,7 @@ from document_naming import document_name, DOCUMENT_REQUIRED
 from widgets import Form, label, button, table, panel
 
 
-STATUSES = ['En vigueur', 'En rédaction', 'En approbation', 'A réviser', 'Obsolète']
+STATUSES = ['En vigueur', 'En rédaction', 'En approbation', 'En validation', 'Obsolète']
 DOCUMENT_COLUMNS = [
     ('reference', 'Référence'), ('display_name', 'Nom'), ('doc_type', 'Type'),
     ('process_code', 'Processus'), ('number', 'N°'), ('indice', 'Indice'),
@@ -260,8 +260,10 @@ class DocumentForm(QualityForm):
         self.title = QLineEdit(current.get('title', ''))
         self.indice = QLineEdit(text_value(current.get('indice', '')))
         self.indice.setEnabled(not bool(document))
-        self.effect_date = QLineEdit(day(current.get('effect_date', '')))
-        self.effect_date.setPlaceholderText('jj/mm/aaaa')
+        self.automatic_effect_date = 'automatic_effect_date' in owner.snapshot.get('features', [])
+        if not self.automatic_effect_date:
+            self.effect_date = QLineEdit(day(current.get('effect_date', '')))
+            self.effect_date.setPlaceholderText('jj/mm/aaaa')
         people = catalogs.get('people', [])
         self.writer = combo(people, current.get('writer', ''), editable=True)
         self.verifier = combo(people, current.get('verifier', ''), editable=True)
@@ -273,12 +275,13 @@ class DocumentForm(QualityForm):
         for caption, field in [
             ('Type *', self.doc_type), ('Processus *', self.process_code),
             ('Nom *', self.title), ('Indice *', self.indice),
-            ("Date d’effet *", self.effect_date), ('Rédacteur *', self.writer),
+            ('Rédacteur *', self.writer),
             ('Vérificateur *', self.verifier), ('Approbateur *', self.approver), ('Statut *', self.status),
             ('Classification *', self.classification), ('Emplacement GED / lien *', self.location),
         ]:
             if field is not self.verifier or 'document_verifier' in owner.snapshot.get('features', []):
                 self.form.addRow(caption, field)
+        if not self.automatic_effect_date:self.form.addRow("Date d’effet *",self.effect_date)
         self.task_links = None
         if 'registry_task_links' in owner.snapshot.get('features', []):
             browse = button('Choisir le fichier partagé…', self.browse_location)
@@ -290,7 +293,7 @@ class DocumentForm(QualityForm):
                 self.form.addRow('Tâches associées (facultatif)', self.task_links)
                 self.form.addRow(label('Décochez pour retirer un lien. Les tâches grisées sont en lecture seule.', 'subtitle', True))
         if document:
-            self.form.addRow(label('L’indice se modifie par « Nouvelle révision ». La date d’effet peut être corrigée ici.', 'subtitle', True))
+            self.form.addRow(label('L’indice se modifie par « Nouvelle révision ». La date d’effet est renseignée automatiquement.' if self.automatic_effect_date else 'L’indice se modifie par « Nouvelle révision ». La date d’effet peut être corrigée ici.', 'subtitle', True))
         self.buttons.button(QDialogButtonBox.Save).setEnabled(owner.can_edit)
         if hasattr(owner, 'structure'):
             owner.structure.form_fields(self, document)
@@ -310,7 +313,7 @@ class DocumentForm(QualityForm):
             return
         payload = dict(
             doc_type=self.doc_type.currentData(), process_code=self.process_code.currentData(),
-            title=self.title.text().strip(), effect_date=self.effect_date.text().strip(),
+            title=self.title.text().strip(),
             writer=self.writer.currentText().strip(), approver=self.approver.currentText().strip(),
             status=self.status.currentText(), classification=self.classification.currentText(),
             location=self.location.text().strip(),
@@ -328,17 +331,22 @@ class DocumentForm(QualityForm):
             except Error as error:
                 self.report_error(error)
                 return
-        missing = [caption for key, caption in DOCUMENT_REQUIRED.items()
+        required = dict(DOCUMENT_REQUIRED)
+        if not self.automatic_effect_date:
+            required['effect_date'] = 'Date d’effet'
+            payload['effect_date'] = self.effect_date.text().strip()
+        missing = [caption for key, caption in required.items()
                    if (key != 'verifier' or 'document_verifier' in self.owner.snapshot.get('features', []))
                    and not str(payload.get(key, '') or '').strip()]
         if missing:
             self.error.setText('Champs obligatoires : ' + ', '.join(missing) + '.')
             return
-        try:
-            payload['effect_date'] = iso_date(payload['effect_date'])
-        except ValueError:
-            self.error.setText('Saisissez une date d’effet valide (jj/mm/aaaa).')
-            return
+        if not self.automatic_effect_date:
+            try:
+                payload['effect_date'] = iso_date(payload['effect_date'])
+            except ValueError:
+                self.error.setText('Saisissez une date d’effet valide (jj/mm/aaaa).')
+                return
         if 'document_names' in self.owner.snapshot.get('features', []):
             payload['name'] = payload['title']
             payload['complete_document'] = True
@@ -378,8 +386,10 @@ class RevisionForm(QualityForm):
         self.form.addRow('Situation actuelle', label(
             f"Indice {document.get('indice', '')} · {day(document.get('effect_date'))} · {document.get('status', '')}", wrap=True))
         self.indice = QLineEdit(next_index(document.get('indice', '')))
-        self.effect_date = QLineEdit(day(str(date.today())))
-        self.effect_date.setPlaceholderText('jj/mm/aaaa')
+        self.automatic_effect_date = 'automatic_effect_date' in owner.snapshot.get('features', [])
+        if not self.automatic_effect_date:
+            self.effect_date = QLineEdit(day(str(date.today())))
+            self.effect_date.setPlaceholderText('jj/mm/aaaa')
         self.status = QComboBox()
         self.status.addItem('Choisir le nouveau statut…', '')
         for value in catalogs.get('statuses', STATUSES):
@@ -391,35 +401,40 @@ class RevisionForm(QualityForm):
         self.verifier = combo(catalogs.get('people', []), document.get('verifier', ''), editable=True)
         self.approver = combo(catalogs.get('people', []), document.get('approver', ''), editable=True)
         for caption, field in [
-            ('Nouvel indice *', self.indice), ("Date d’effet *", self.effect_date),
+            ('Nouvel indice *', self.indice),
             ('Nouveau statut *', self.status), ('Nature de la modification *', self.nature),
             ('Motif *', self.reason), ('Rédacteur *', self.writer), ('Vérificateur', self.verifier), ('Approbateur *', self.approver),
         ]:
             if field is not self.verifier or 'document_verifier' in owner.snapshot.get('features', []):
                 self.form.addRow(caption, field)
+        if not self.automatic_effect_date:self.form.addRow("Date d’effet *",self.effect_date)
         self.buttons.button(QDialogButtonBox.Save).setEnabled(owner.can_edit)
 
     def save(self):
         if not self.owner.can_edit:
             self.error.setText('Ce registre est en lecture seule.')
             return
-        payload = dict(indice=self.indice.text().strip(), effect_date=self.effect_date.text().strip(),
+        payload = dict(indice=self.indice.text().strip(),
                        status=self.status.currentData(), nature=self.nature.toPlainText().strip(),
                        reason=self.reason.currentText().strip(), writer=self.writer.currentText().strip(),
                        approver=self.approver.currentText().strip(), version=self.document['version'])
         if 'document_verifier' in self.owner.snapshot.get('features', []):
             payload['verifier'] = self.verifier.currentText().strip()
-        if not all(payload[k] for k in ('indice', 'effect_date', 'status', 'nature', 'reason', 'writer', 'approver')):
-            self.error.setText('Renseignez l’indice, la date, le nouveau statut, la nature, le motif, le rédacteur et l’approbateur.')
+        required = ['indice', 'status', 'nature', 'reason', 'writer', 'approver']
+        if not self.automatic_effect_date:
+            payload['effect_date'] = self.effect_date.text().strip();required.append('effect_date')
+        if not all(payload[k] for k in required):
+            self.error.setText('Renseignez l’indice, le nouveau statut, la nature, le motif, le rédacteur et l’approbateur.')
             return
         if payload['indice'] == text_value(self.document.get('indice')):
             self.error.setText('Le nouvel indice doit différer de l’indice actuel.')
             return
-        try:
-            payload['effect_date'] = iso_date(payload['effect_date'])
-        except ValueError:
-            self.error.setText('Saisissez une date d’effet valide (jj/mm/aaaa).')
-            return
+        if not self.automatic_effect_date:
+            try:
+                payload['effect_date'] = iso_date(payload['effect_date'])
+            except ValueError:
+                self.error.setText('Saisissez une date d’effet valide (jj/mm/aaaa).')
+                return
         self.post('/documents/' + str(self.document['id']) + '/revisions', payload)
 
 
@@ -823,7 +838,7 @@ class QualityPanel(QWidget):
         metrics = [(str(total), 'Documents'), (str(active), 'En vigueur'),
                    (f'{active / total:.0%}' if total else '0 %', 'En vigueur / total'),
                    (str(statuses['En rédaction'] + statuses['En approbation']), 'En cours'),
-                   (str(statuses['A réviser'] + statuses['À réviser']), 'À réviser'),
+                   (str(statuses['En validation']), 'En validation'),
                    (str(overdue), 'Revues en retard')]
         grid = QGridLayout()
         for i, (value, title) in enumerate(metrics):

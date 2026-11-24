@@ -143,3 +143,11 @@ circuit ni mail rétroactif n’est créé. NTE devient REG : une référence RE
 est attribuée aux anciennes fiches NTE ; l’ancienne référence reste réservée et
 consignée dans l’historique. Leurs fichiers physiques ne sont pas renommés.
 Le lot ne réaffecte pas les documents sans espace.
+
+## Métadonnées documentaires
+
+- Le statut « À réviser » est renommé « En validation », y compris dans les anciennes bases et les imports. Les étapes du circuit restent rédaction, vérification et approbation.
+- La date d’effet est calculée à la mise en vigueur. Dans le circuit, elle correspond à la date réelle d’approbation et est écrite dans la fiche et le fichier. Elle n’est plus saisie dans les formulaires ; la colonne reste visible et en lecture seule. Une nouvelle révision recommence avec une date vide. Les dates historiques importées ou déjà enregistrées sont conservées.
+- Administration → Comptes possède un champ et une colonne Fonction. Les comptes existants gardent leurs identifiants et reçoivent initialement une fonction vide, à compléter par l’administrateur. Un nouveau document reprend les fonctions des comptes sélectionnés. Les fonctions déjà enregistrées avec un document restent conservées ; une nouvelle révision reprend les fonctions actuelles.
+- Les trois échéances de rédaction, vérification et approbation restent obligatoires.
+- Les changements nécessitent la mise à jour du serveur et du client. Un client connecté à un ancien serveur garde les anciennes saisies jusqu’à cette mise à jour.

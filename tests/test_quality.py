@@ -202,7 +202,8 @@ class QualityTests(unittest.TestCase):
         doc = self.create(indice='A', effect_date='2020-01-01', status='En vigueur')
         changed = self.q.save_document(self.member, 1, dict(version=1, effect_date='2026-10-01'), doc['id'])['document']
         self.assertEqual(changed['indice'], 'A')
-        self.assertEqual(changed['effect_date'], '2026-10-01')
+        self.assertEqual(doc['effect_date'], date.today().isoformat())
+        self.assertEqual(changed['effect_date'], doc['effect_date'])
         self.assertEqual(self.count('quality_history'), 0)
         with self.s.connect() as c:
             row = c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 1').fetchone()
@@ -253,7 +254,7 @@ class QualityTests(unittest.TestCase):
 
     def test_revision_required_fields_and_no_side_effect_on_failure(self):
         doc = self.create(indice='A')
-        for key in ('indice', 'effect_date', 'status', 'nature', 'reason', 'writer', 'approver'):
+        for key in ('indice', 'status', 'nature', 'reason', 'writer', 'approver'):
             self.error(400, lambda key=key: self.q.revise_document(self.member, 1, doc['id'], self.revision(doc, **{key: ''})))
         self.error(400, lambda: self.q.revise_document(self.member, 1, doc['id'], self.revision(doc, indice='A')))
         self.error(400, lambda: self.q.revise_document(self.member, 1, doc['id'], self.revision(doc, classification='Public')))
@@ -273,22 +274,21 @@ class QualityTests(unittest.TestCase):
 
     def test_field_types_bounds_dates_and_unknown_catalog_values(self):
         for changes in ({'title': ''}, {'title': 'x' * 501}, {'writer': 'x' * 201}, {'location': 'x' * 2001},
-                        {'indice': []}, {'effect_date': '2025-02-29'}, {'effect_date': '20260101'},
+                        {'indice': []},
                         {'status': 'En vérification'}, {'classification': 'Inconnu'}, {'doc_type': 'ZZ'},
                         {'process_code': 'SMQ-INVALID'}, {'process_code': None}):
             self.error(400, lambda changes=changes: self.create(**changes))
         self.assertEqual(self.count('quality_documents'), 0)
         self.assertEqual(self.create()['number'], 1)
 
+
     def test_review_months_end_of_month_and_leap_year(self):
         settings = default_settings()
         settings['review_months'] = 1
-        self.q.save_settings(self.owner, 1, settings)
-        doc = self.create(effect_date='2024-01-31', status='En vigueur')
+        doc = self.q._render(dict(status='En vigueur',effect_date='2024-01-31'),settings)
         self.assertEqual(doc['review_date'], '2024-02-29')
         settings['review_months'] = 12
-        self.q.save_settings(self.owner, 1, settings)
-        changed = self.q.save_document(self.member, 1, dict(version=1, effect_date='2024-02-29'), doc['id'])['document']
+        changed = self.q._render(dict(status='En vigueur',effect_date='2024-02-29'),settings)
         self.assertEqual(changed['review_date'], '2025-02-28')
 
     def test_review_alerts_90_days_boundary_and_applicable_statuses(self):
@@ -303,7 +303,10 @@ class QualityTests(unittest.TestCase):
             for delta, alert in [(-1, 'En retard'), (0, '< 3 mois'), (90, '< 3 mois'), (91, 'OK')]:
                 target = FixedDate.today() + timedelta(days=delta)
                 effect = target.replace(year=target.year - 1).isoformat()
-                doc = self.create(effect_date=effect, status='A réviser')
+                doc = self.create(status='En validation')
+                # Simule une date historique conservée lors d'un import.
+                with self.s.connect() as c:c.execute('UPDATE quality_documents SET effect_date=? WHERE id=?',(effect,doc['id']))
+                doc = self.q._render(dict(doc,effect_date=effect),settings)
                 self.assertEqual(doc['review_alert'], alert)
             for status in ('En rédaction', 'En approbation', 'Obsolète'):
                 doc = self.create(effect_date='2020-01-01', status=status)

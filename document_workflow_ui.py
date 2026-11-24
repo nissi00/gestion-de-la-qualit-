@@ -53,6 +53,9 @@ class WorkflowForm(QualityForm):
             self.task=task
         options=api.request('/quality/workflow/options'); people=options['users']
         self.comments_scheme=options.get('word_comments')
+        self.account_functions=options.get('account_functions',False)
+        self.automatic_effect_date=options.get('automatic_effect_date',False)
+        self.people={person['id']:person for person in people}
         if current:self.form.addRow('Référence',label(current['reference']))
         self.doc_type=coded_combo([t for t in catalogs['types'] if t['code'] in FORMATS],current.get('doc_type',''))
         self.process_code=coded_combo(catalogs['processes'],current.get('process_code',''))
@@ -63,10 +66,12 @@ class WorkflowForm(QualityForm):
         self.indice.setEnabled(not document or revision); self.doc_type.setEnabled(not bool(document))
         self.format=QComboBox(); self.doc_type.currentIndexChanged.connect(self.update_formats)
         self.update_formats(); self.format.setCurrentIndex(max(0,self.format.findData(wf.get('format','docx')))); self.format.setEnabled(not bool(document))
-        self.effect_date=QLineEdit(day(current.get('effect_date',''))); self.effect_date.setPlaceholderText('jj/mm/aaaa')
+        if not self.automatic_effect_date:
+            self.effect_date=QLineEdit(day(current.get('effect_date',''))); self.effect_date.setPlaceholderText('jj/mm/aaaa')
         self.classification=combo(catalogs['classifications'],current.get('classification','Interne'))
         for caption,widget in [('Type *',self.doc_type),('Processus *',self.process_code),('Nom *',self.title),('Indice *',self.indice),
-                               ('Format *',self.format),("Date d’effet *",self.effect_date),('Classification *',self.classification)]: self.form.addRow(caption,widget)
+                               ('Format *',self.format),('Classification *',self.classification)]: self.form.addRow(caption,widget)
+        if not self.automatic_effect_date:self.form.addRow("Date d’effet *",self.effect_date)
         self.role_fields={}
         captions={'writer':'Rédacteur','verifier':'Vérificateur','approver':'Approbateur'}
         for role,due in zip(ROLES,('writing_due','review_due','approval_due')):
@@ -77,6 +82,10 @@ class WorkflowForm(QualityForm):
             function=QLineEdit(wf.get(role+'_function','')); deadline=QLineEdit(day(wf.get(due,''))); deadline.setPlaceholderText('jj/mm/aaaa')
             self.form.addRow(captions[role]+' *',person); self.form.addRow('Fonction *',function); self.form.addRow('Échéance '+captions[role].lower()+' *',deadline)
             self.role_fields[role]=(person,function,deadline,due)
+            if self.account_functions:
+                function.setReadOnly(True);function.setPlaceholderText('À renseigner dans Administration → Comptes')
+                person.currentIndexChanged.connect(lambda _index,role=role:self.update_function(role))
+                self.update_function(role)
         if wf:
             self.form.addRow('Dates réalisées',label('Rédaction : '+(day(wf.get('written_date')) or '—')+' · Vérification : '+(day(wf.get('verified_date')) or '—')+' · Approbation : '+(day(wf.get('approved_date')) or '—'),'subtitle',True))
         self.delivery=QComboBox(); self.delivery.addItem('Livrable attendu — terminer la tâche après approbation',True); self.delivery.addItem('Document support — conserver la tâche indépendante',False)
@@ -115,6 +124,15 @@ class WorkflowForm(QualityForm):
         self.format.clear()
         for fmt in FORMATS.get(self.doc_type.currentData(),()): self.format.addItem('Word (.docx)' if fmt=='docx' else 'Excel (.xlsx)',fmt)
 
+    def update_function(self, role):
+        person,function,_,_=self.role_fields[role];uid=person.currentData()
+        previous=(self.document or {}).get('workflow') or {}
+        if self.document and not self.revision and previous.get(role+'_id')==uid:
+            value=previous.get(role+'_function','')
+        else:
+            value=self.people.get(uid,{}).get('job_title','')
+        function.setText(value)
+
     def update_writer(self):
         person=self.role_fields['writer'][0]; delivery=self.delivery.currentData()
         if delivery:person.setCurrentIndex(max(0,person.findData(self.task['assignee'])))
@@ -129,8 +147,9 @@ class WorkflowForm(QualityForm):
     def payload(self):
         result=dict(request_key=self.request_key,kind='revise' if self.revision else 'edit' if self.document else 'create',
                     doc_type=self.doc_type.currentData(),process_code=self.process_code.currentData(),title=self.title.text().strip(),
-                    indice=self.indice.text().strip(),format=self.format.currentData(),effect_date=iso_date(self.effect_date.text()),
+                    indice=self.indice.text().strip(),format=self.format.currentData(),
                     classification=self.classification.currentText(),folder=portable_folder(self.folder.text()),notify=self.notify.isChecked(),comment=self.comment.text())
+        if not self.automatic_effect_date:result['effect_date']=iso_date(self.effect_date.text())
         for role,(person,function,deadline,due) in self.role_fields.items():
             result[role+'_id']=person.currentData(); result[role+'_function']=function.text().strip(); result[due]=iso_date(deadline.text())
         if self.comments_scheme == SCHEME: result['word_comments']=SCHEME

@@ -30,9 +30,9 @@ def digest(password, salt=None):
     return salt + '$' + hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), 250000).hex()
 
 
-def text(data, key, limit=500):
+def text(data, key, limit=500, required=True):
     value = data.get(key, '')
-    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+    if not isinstance(value, str) or (required and not value.strip()) or len(value) > limit:
         raise Error(f'Le champ « {key} » est obligatoire (maximum {limit} caractères).')
     return value.strip()
 
@@ -87,7 +87,8 @@ class Store:
             ''')
             # Migrations additives : les comptes existants restent utilisables sans nouveau mot de passe.
             for table, columns in {
-                'users': {'active': 'INTEGER NOT NULL DEFAULT 1', 'must_change_password': 'INTEGER NOT NULL DEFAULT 0'},
+                'users': {'active': 'INTEGER NOT NULL DEFAULT 1', 'must_change_password': 'INTEGER NOT NULL DEFAULT 0',
+                          'job_title': "TEXT NOT NULL DEFAULT ''"},
                 'processes': {'archived': 'INTEGER NOT NULL DEFAULT 0', 'archive_root': 'INTEGER',
                               'project_type': "TEXT NOT NULL DEFAULT 'Interne'", 'case_number': "TEXT NOT NULL DEFAULT ''",
                               'project_start': "TEXT NOT NULL DEFAULT ''", 'process_family': "TEXT NOT NULL DEFAULT ''"},
@@ -139,6 +140,8 @@ class Store:
             for username, name, admin in [('admin','Administration',1),('alice','Alice Martin',0),('bruno','Bruno Petit',0),('claire','Claire Dubois',0)]:
                 c.execute('INSERT INTO users(username,name,email,password,admin) VALUES(?,?,?,?,?)',
                           (username,name,username+'@example.invalid',digest('Demo-2026!'),admin))
+            for uid, job_title in [(1,'Administration'),(2,'Technicien'),(3,'Qualité'),(4,'Direction')]:
+                c.execute('UPDATE users SET job_title=? WHERE id=?',(job_title,uid))
             projects = [
                 ('Préparation de l’audit','Projet','Préparer les preuves et coordonner les actions avant l’audit interne.',2,None),
                 ('Management de la qualité','Processus qualité','Piloter l’amélioration continue et les revues de processus.',2,None),
@@ -187,14 +190,14 @@ class Store:
             self.failures.pop(key,None)
             self.sessions={k:v for k,v in self.sessions.items() if v[1]>moment}
             self.sessions[token]=(u['id'],moment+43200)
-        return {'token':token,'user':{k:u[k] for k in ('id','username','name','email','admin','active','must_change_password')}}
+        return {'token':token,'user':{k:u[k] for k in ('id','username','name','email','admin','active','must_change_password','job_title')}}
 
     def user(self,c,token,allow_password_change=False):
         with self.lock:
             session=self.sessions.get(token)
         if not session or session[1]<=time.monotonic():
             raise Error('Connectez-vous pour accéder aux détails.',401)
-        u=c.execute('SELECT id,username,name,email,admin,active,must_change_password FROM users WHERE id=?',(session[0],)).fetchone()
+        u=c.execute('SELECT id,username,name,email,admin,active,must_change_password,job_title FROM users WHERE id=?',(session[0],)).fetchone()
         if not u or not u['active']:
             raise Error('Session invalide ou compte désactivé.',401)
         if u['must_change_password'] and not allow_password_change:
@@ -309,7 +312,7 @@ class Store:
             if not u['admin'] and not c.execute('SELECT 1 FROM processes WHERE owner_id=? AND archived=0',(u['id'],)).fetchone():
                 raise Error('Réservé aux coordinateurs et à l’administration.',403)
             # L'annuaire d'affectation n'expose que les comptes utilisables ; /admin conserve tout l'historique.
-            return [dict(r) for r in c.execute('SELECT id,username,name,email,admin,active,must_change_password FROM users WHERE active=1 ORDER BY name')]
+            return [dict(r) for r in c.execute('SELECT id,username,name,email,admin,active,must_change_password,job_title FROM users WHERE active=1 ORDER BY name')]
 
     def create_user(self,token,data):
         with self.connect() as c:
@@ -323,15 +326,16 @@ class Store:
             if len(password)<12:
                 raise Error('Un mot de passe de 12 caractères minimum est requis.')
             admin=boolean(data.get('admin',False))
+            job_title=text(data,'job_title',200,False)
             try:
-                uid=c.execute('INSERT INTO users(username,name,email,password,admin,must_change_password) VALUES(?,?,?,?,?,1)',(username,name,address,digest(password),admin)).lastrowid
+                uid=c.execute('INSERT INTO users(username,name,email,password,admin,must_change_password,job_title) VALUES(?,?,?,?,?,1,?)',(username,name,address,digest(password),admin,job_title)).lastrowid
             except sqlite3.IntegrityError:
                 raise Error('Cet identifiant existe déjà.')
             self.audit(c,u['id'],None,'Création du compte '+username)
             return {'id':uid}
 
     def save_user(self,token,uid,data):
-        if set(data)-{'username','name','email','admin','active'}:
+        if set(data)-{'username','name','email','admin','active','job_title'}:
             raise Error('Champs de compte non autorisés.')
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
@@ -341,6 +345,7 @@ class Store:
                 raise Error('Compte introuvable.',404)
             merged={**dict(old),**data}
             username,name=text(merged,'username',80),text(merged,'name',120)
+            job_title=text(merged,'job_title',200,False)
             try:
                 address=validate_email(text(merged,'email',254))
             except ValueError:
@@ -357,7 +362,7 @@ class Store:
                         "SELECT 1 FROM tasks t JOIN processes p ON p.id=t.pid WHERE t.assignee=? AND t.archived=0 AND p.archived=0 AND t.status NOT IN ('Terminée','Annulée')",(uid,)).fetchone():
                     raise Error('Réaffectez les espaces et tâches actifs avant de désactiver ce compte.',409)
             try:
-                c.execute('UPDATE users SET username=?,name=?,email=?,admin=?,active=? WHERE id=?',(username,name,address,admin,active,uid))
+                c.execute('UPDATE users SET username=?,name=?,email=?,admin=?,active=?,job_title=? WHERE id=?',(username,name,address,admin,active,job_title,uid))
             except sqlite3.IntegrityError:
                 raise Error('Cet identifiant existe déjà.')
             if not active:
@@ -365,7 +370,7 @@ class Store:
             self.audit(c,u['id'],None,'Modification du compte '+username+(' (désactivé)' if not active else ''))
             if any(merged[key]!=old[key] for key in ('username','admin','active')):
                 self.revoke(c,uid)
-            public=dict(c.execute('SELECT id,username,name,email,admin,active,must_change_password FROM users WHERE id=?',(uid,)).fetchone())
+            public=dict(c.execute('SELECT id,username,name,email,admin,active,must_change_password,job_title FROM users WHERE id=?',(uid,)).fetchone())
             return {'ok':True,'user':public}
 
     def update_email(self,token,uid,data):
@@ -830,7 +835,7 @@ class Store:
         with self.connect() as c:
             if not self.user(c,token)['admin']:
                 raise Error('Réservé à l’administration.',403)
-            return {'users':[dict(r) for r in c.execute('SELECT id,username,name,email,admin,active,must_change_password FROM users ORDER BY id')],
+            return {'users':[dict(r) for r in c.execute('SELECT id,username,name,email,admin,active,must_change_password,job_title FROM users ORDER BY id')],
                     'mail':self.reminder_service.summary() if self.reminder_service else {'mode':'simulation','ready':True,'sender':'','test_recipient':'','error':''},
                     'deliveries':self.reminder_service.deliveries() if self.reminder_service else [],
                     'reminders':[dict(r) for r in c.execute('SELECT * FROM reminders ORDER BY id DESC LIMIT 200')],

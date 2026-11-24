@@ -38,7 +38,7 @@ class DocumentNamingTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT COUNT(*) FROM quality_references').fetchone()[0],2)
 
     def test_incomplete_form_is_rejected_without_reserving_a_reference(self):
-        for field in ('name','indice','effect_date','writer','verifier','approver','classification','location'):
+        for field in ('name','indice','writer','verifier','approver','classification','location'):
             with self.subTest(field=field):
                 with self.assertRaisesRegex(Error,'obligatoire'):
                     self.q.save_document('test',1,self.payload(**{field:''}))

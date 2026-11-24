@@ -4,7 +4,7 @@ import re
 
 DOCUMENT_REQUIRED = {
     'doc_type': 'Type', 'process_code': 'Processus', 'title': 'Nom',
-    'indice': 'Indice', 'effect_date': 'Date d’effet', 'writer': 'Rédacteur',
+    'indice': 'Indice', 'writer': 'Rédacteur',
     'verifier': 'Vérificateur', 'approver': 'Approbateur', 'status': 'Statut',
     'classification': 'Classification', 'location': 'Emplacement GED / lien',
 }

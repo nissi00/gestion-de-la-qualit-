@@ -31,9 +31,9 @@ class WorkflowUITests(unittest.TestCase):
     def tearDown(self):self.host.close();self.host.deleteLater();self.app.processEvents();self.tmp.cleanup()
     def fill(self,form):
         form.doc_type.setCurrentIndex(form.doc_type.findData('IT'));form.process_code.setCurrentIndex(form.process_code.findData('CON'))
-        form.title.setText('Contrôle dimensionnel');form.effect_date.setText('20/11/2026');form.folder.setText(r'\\test\partage\documents')
+        form.title.setText('Contrôle dimensionnel');form.folder.setText(r'\\test\partage\documents')
         for role,uid in [('writer',2),('verifier',3),('approver',4)]:
-            person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(uid));function.setText('Fonction '+role);deadline.setText('25/11/2026')
+            person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(uid));deadline.setText('25/11/2026')
     def client(self,api):return DocumentFiles(api,self.root/'journals',self.resolve)
     def create_record(self,legacy=False):
         form=WorkflowForm(self.api,self.host,self.store.quality.snapshot('1',None));self.fill(form)
@@ -111,6 +111,28 @@ class WorkflowUITests(unittest.TestCase):
         with self.store.connect() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0],count)
         doc=self.store.workflow.snapshot('1',form.saved_id);self.assertEqual(doc['document']['pid'],task['pid']);self.assertFalse(doc['workflow']['delivery'])
         form.deleteLater()
+    def test_account_function_follows_selection_and_date_effect_has_no_input(self):
+        form=WorkflowForm(self.api,self.host,self.store.quality.snapshot('1',None));self.fill(form)
+        self.assertFalse(hasattr(form,'effect_date'))
+        self.assertNotIn('effect_date',form.payload())
+        self.assertEqual(form.role_fields['writer'][1].text(),'Technicien')
+        for person,function,deadline,_ in form.role_fields.values():
+            self.assertTrue(function.isReadOnly())
+        person,function,_,_=form.role_fields['verifier']
+        person.setCurrentIndex(person.findData(4));self.assertEqual(function.text(),'Direction')
+        person.setCurrentIndex(0);self.assertEqual(function.text(),'')
+        QDialog.reject(form);form.deleteLater()
+
+    def test_existing_function_is_preserved_and_revision_uses_current_account(self):
+        did=self.create_record()
+        doc=self.store.quality.snapshot('1',None)['documents'][0]
+        self.store.save_user('1',2,{'job_title':'Responsable technique'})
+        form=WorkflowForm(self.api,self.host,self.store.quality.snapshot('1',None),document=doc)
+        self.assertEqual(form.role_fields['writer'][1].text(),'Technicien')
+        revision=WorkflowForm(self.api,self.host,self.store.quality.snapshot('1',None),document=doc,revision=True)
+        self.assertEqual(revision.role_fields['writer'][1].text(),'Responsable technique')
+        for dialog in (form,revision):QDialog.reject(dialog);dialog.deleteLater()
+
     def test_missing_fields_do_not_write_a_file(self):
         form=WorkflowForm(self.api,self.host,self.store.quality.snapshot('1',None));form.save()
         self.assertNotEqual(form.result(),QDialog.Accepted);self.assertTrue(form.error.text());self.assertEqual(list(self.share.iterdir()),[])

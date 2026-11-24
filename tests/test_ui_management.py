@@ -12,7 +12,7 @@ os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 try:
     from PySide6.QtCore import QTimer,Qt
-    from PySide6.QtWidgets import QApplication,QDialog,QLineEdit,QMessageBox
+    from PySide6.QtWidgets import QApplication,QDialog,QDialogButtonBox,QLineEdit,QMessageBox
     from widgets import PasswordField,PasswordChange,Login,Form
     from ui import MainWindow
     QT_AVAILABLE=True
@@ -104,6 +104,27 @@ class ManagementUITests(unittest.TestCase):
         self.assertEqual(completed,[True]);self.assertEqual(login.result(),QDialog.Accepted)
         self.assertFalse(client.user['must_change_password']);self.assertTrue(client.request('/dashboard'))
         login.deleteLater();client.logout()
+
+    def test_account_function_is_editable_in_admin_and_displayed_in_table(self):
+        self.window.administration();self.events()
+        headers=[self.window.accounts_table.horizontalHeaderItem(i).text() for i in range(self.window.accounts_table.columnCount())]
+        column=headers.index('Fonction')
+        self.assertEqual(self.window.accounts_table.item(1,column).text(),'Technicien')
+        self.window.accounts_table.selectRow(1)
+        errors=[]
+        def submit():
+            dialog=self.app.activeModalWidget()
+            try:
+                fields=[w for w in dialog.findChildren(QLineEdit) if dialog.form.labelForField(w) and dialog.form.labelForField(w).text()=='Fonction']
+                self.assertEqual(len(fields),1)
+                fields[0].setText('Responsable méthodes')
+                dialog.buttons.button(QDialogButtonBox.Save).click()
+                self.assertEqual(dialog.result(),QDialog.Accepted)
+            except Exception as error:
+                errors.append(error);QDialog.reject(dialog)
+        QTimer.singleShot(0,submit);self.window.edit_account();self.events()
+        if errors:raise errors[0]
+        self.assertEqual(self.window.accounts_table.item(1,column).text(),'Responsable méthodes')
 
     def test_admin_exposes_account_and_space_management(self):
         self.window.administration();self.events()

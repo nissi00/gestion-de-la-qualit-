@@ -55,8 +55,8 @@ class DocumentWorkflow:
     def options(self, token):
         with self.store.connect() as c:
             user = self.store.user(c, token)
-            return dict(users=[dict(r) for r in c.execute('SELECT id,name,email FROM users WHERE active=1 ORDER BY name')],
-                        formats=FORMATS,user_id=user['id'],word_comments=SCHEME)
+            return dict(users=[dict(r) for r in c.execute('SELECT id,name,email,job_title FROM users WHERE active=1 ORDER BY name')],
+                        formats=FORMATS,user_id=user['id'],word_comments=SCHEME,account_functions=True,automatic_effect_date=True)
 
     @staticmethod
     def load(c, did):
@@ -99,7 +99,7 @@ class DocumentWorkflow:
         if c.execute("SELECT 1 FROM document_operations WHERE did=? AND state IN ('prepared','intent','canceling')",(did,)).fetchone():
             raise Error('Une opération de fichier est en cours. Son auteur doit la reprendre ou l’annuler.',409)
 
-    def validate_people(self, c, data, meta):
+    def validate_people(self, c, data, meta, previous=None):
         wf = {}
         for role in ROLES:
             uid = _integer(data.get(role+'_id'), role+'_id')
@@ -110,7 +110,10 @@ class DocumentWorkflow:
                 try:email(person['email'])
                 except ValueError:raise Error('Un intervenant n’a pas d’adresse mail valide. Complétez son compte ou décochez la notification.')
             wf[role+'_id'] = uid; meta[role] = person['name']
-            wf[role+'_function'] = _string(data.get(role+'_function',''),role+'_function',True,200)
+            function = (previous or {}).get(role+'_function', '') if (previous or {}).get(role+'_id') == uid else person['job_title']
+            if not function:
+                raise Error('Complétez la fonction de « '+person['name']+' » dans Administration → Comptes.')
+            wf[role+'_function'] = _string(function,role+'_function',True,200)
         if meta['process_code'] in ('CON','SIMU','FAB') and len({wf[r+'_id'] for r in ROLES}) != 3:
             raise Error('Conception, Simulation et Fabrication exigent trois personnes distinctes.')
         for key in DUE.values(): wf[key] = _date(data.get(key,''),key,True)
@@ -158,12 +161,12 @@ class DocumentWorkflow:
                     wf['stage'] = STAGES[STAGES.index(stage)+1]
                 if kind != 'protect': wf['serial'] += 1
             else:
-                meta = q._metadata(dict(data,status='En rédaction',location=(old or {}).get('location','')),q._get_settings(c,None),old)
-                for field in ('title','indice','effect_date','classification'):
+                meta = q._metadata(dict(data,status='En rédaction',effect_date='',location=(old or {}).get('location','')),q._get_settings(c,None),old)
+                for field in ('title','indice','classification'):
                     if not meta[field]: raise Error('Tous les champs documentaires sont obligatoires.')
                 if old and kind=='edit' and meta['indice'] != old['indice']: raise Error('Utilisez Nouvelle révision pour changer l’indice.')
                 if old and kind=='revise' and meta['indice'].upper()==old['indice'].upper(): raise Error('Choisissez un nouvel indice.')
-                wf = self.validate_people(c,data,meta)
+                wf = self.validate_people(c,data,meta,oldwf if kind=='edit' else None)
                 fmt = data.get('format',(oldwf or {}).get('format','docx'))
                 if fmt not in FORMATS.get(meta['doc_type'],()): raise Error('Ce type ne possède pas de trame pour ce format.')
                 if old and (meta['doc_type'] != old['doc_type'] or fmt != oldwf['format']):
@@ -185,7 +188,7 @@ class DocumentWorkflow:
                           written_date='',verified_date='',approved_date='')
                 if old and kind=='edit':
                     # Metadata corrections keep a completed step only when its substantive inputs did not change.
-                    restart = any(meta[k] != old[k] for k in ('title','process_code','classification','effect_date')) or any(wf[k]!=oldwf.get(k) for k in [r+'_id' for r in ROLES]+[r+'_function' for r in ROLES])
+                    restart = any(meta[k] != old[k] for k in ('title','process_code','classification')) or any(wf[k]!=oldwf.get(k) for k in [r+'_id' for r in ROLES]+[r+'_function' for r in ROLES])
                     if not restart:
                         for k in ('stage','cycle','serial','written_date','verified_date','approved_date'): wf[k]=oldwf[k]
                         if wf['notify'] and not oldwf['notify'] and wf['stage']!='approved': wf['serial']+=1
@@ -198,6 +201,9 @@ class DocumentWorkflow:
                 wf['revision_description']=comment if kind=='revise' else (oldwf or {}).get('revision_description','Création initiale')
                 wf['revision_sequence']=(oldwf or {}).get('revision_sequence',1)+(1 if kind=='revise' else 0)
             meta['status'] = STATUS[wf['stage']]
+            # La date est fixée dans le même payload que le fichier ; une reprise la conserve.
+            meta['effect_date'] = ((old['effect_date'] if oldwf and oldwf['stage']=='approved' else wf['approved_date'])
+                                   if wf['stage']=='approved' else '')
             use_comments = comments == SCHEME and wf['format'] == 'docx'
             process = next((r['label'] for r in q._get_settings(c,None)['catalogs']['processes'] if r['code']==meta['process_code']),meta['process_code'])
             meta.update({k:v for k,v in wf.items() if k not in ('version',)})

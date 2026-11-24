@@ -31,8 +31,8 @@ QFrame#top {background:white;border-bottom:1px solid #e2eaf0;}
 QPushButton {background:white;border:1px solid #dbe5eb;border-radius:7px;padding:9px 14px;color:#24485f;font-weight:600;}
 QPushButton:hover {background:#edf5f7;border-color:#a9c7d0;}
 QPushButton:disabled {color:#9cabb5;background:#edf1f4;border-color:#e3e9ed;}
-QPushButton#primary {background:#facc15;color:#203a4d;border-color:#facc15;}
-QPushButton#primary:hover {background:#eab308;}
+QPushButton#primary {background:#006a7b;color:white;border-color:#006a7b;}
+QPushButton#primary:hover {background:#005568;}
 QPushButton#nav {background:transparent;color:#c1d4de;border:none;padding:12px 14px;text-align:left;font-weight:500;}
 QPushButton#nav:checked {background:#24536b;color:white;border-left:3px solid #c76d13;}
 QPushButton#nav:hover {background:#1d4b63;color:white;}

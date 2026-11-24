@@ -5,6 +5,8 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from datetime import date
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import Store, Error
@@ -50,13 +52,18 @@ class QualityAPITests(unittest.TestCase):
         created = self.api.request(self.path + '/documents', document())
         url = self.path + '/documents/' + str(created['id'])
         edited = self.api.request(url, dict(title='Procédure corrigée', version=created['version']))
-        result = self.api.request(url + '/revisions', dict(
-            indice='b', effect_date='2026-11-06', status='En vigueur', nature='Correction décrite',
-            reason='Révision', writer='Rédacteur exemple', approver='Approbateur exemple', version=edited['version']))
+        class EffectiveDate(date):
+            @classmethod
+            def today(cls):return cls(2026,11,6)
+        with patch('quality.date',EffectiveDate):
+            result = self.api.request(url + '/revisions', dict(
+                indice='b', effect_date='2099-01-01', status='En vigueur', nature='Correction décrite',
+                reason='Révision', writer='Rédacteur exemple', approver='Approbateur exemple', version=edited['version']))
         snapshot = self.api.request(self.path)
         self.assertEqual(len(snapshot['documents']), 1)
         self.assertEqual(result['reference'], created['reference'])
         self.assertEqual(snapshot['documents'][0]['indice'], 'B')
+        self.assertEqual(snapshot['documents'][0]['effect_date'], '2026-11-06')
         self.assertEqual(snapshot['documents'][0]['review_date'], '2029-11-06')
         self.assertEqual(snapshot['history'][0]['title'], 'Procédure corrigée')
         self.assertEqual(snapshot['history'][0]['old_snapshot']['indice'], 'A')

@@ -107,6 +107,9 @@ class GlobalRegistryTests(unittest.TestCase):
         self.s.quality.link_task('1',1,dict(version=1,document_ids=[docs[0]['id']]))
         self.s.archive_process('1',4,dict(archived=True))
         with self.s.connect() as c:
+            # Anciennes dates déclarées, présentes avant la migration du registre commun.
+            c.execute("UPDATE quality_documents SET effect_date='2026-11-12'")
+            c.execute("UPDATE quality_history SET effect_date='2026-11-12'")
             c.execute('DELETE FROM document_settings WHERE key=?',(MARKER,))
         # Reconstitue la contrainte NOT NULL réellement présente dans l'ancienne base.
         c=sqlite3.connect(self.s.db)

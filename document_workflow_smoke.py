@@ -14,11 +14,13 @@ def check(api,window,root):
     window.quality_registry();panel=window.quality_panel
     form=WorkflowForm(api,panel,panel.snapshot)
     form.doc_type.setCurrentIndex(form.doc_type.findData('IT'));form.process_code.setCurrentIndex(form.process_code.findData('CON'))
-    form.title.setText('Instruction fictive de contrôle');form.effect_date.setText('20/11/2026');form.indice.setText('A')
+    form.title.setText('Instruction fictive de contrôle');form.indice.setText('A')
     form.folder.setText(r'\\partage-test\documents\controles')
     for role,uid in [('writer',2),('verifier',3),('approver',4)]:
-        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(uid));function.setText('Fonction '+role);deadline.setText('25/11/2026')
+        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(uid));deadline.setText('25/11/2026')
     assert not form.notify.isChecked() and form.location.isReadOnly()
+    assert not hasattr(form,'effect_date')
+    assert all(function.isReadOnly() and function.text() for _,function,_,_ in form.role_fields.values())
     form.notify.setChecked(True)
     op=api.request('/quality/workflow/prepare',form.payload());folder=Path(root)/'document-files';folder.mkdir()
     resolve=lambda path:folder/ntpath.basename(path)
@@ -39,6 +41,7 @@ def check(api,window,root):
         actor.logout()
     current=api.request(f'/quality/documents/{did}/workflow')
     assert current['workflow']['stage']=='approved' and current['workflow']['approved_date']
+    assert current['document']['effect_date']==current['workflow']['approved_date']
     assert len(current['events'])==4
     QDialog.reject(form);form.deleteLater()
     return True
@@ -51,9 +54,9 @@ def check_recovery(api,window,root):
     from zipfile import ZipFile,ZIP_DEFLATED
     snapshot=api.request('/quality');form=WorkflowForm(api,window,snapshot)
     form.doc_type.setCurrentIndex(form.doc_type.findData('PO'));form.process_code.setCurrentIndex(form.process_code.findData('RSE'))
-    form.title.setText('Reprise fictive');form.effect_date.setText('20/11/2026');form.folder.setText(r'\\partage-test\documents\controles')
+    form.title.setText('Reprise fictive');form.folder.setText(r'\\partage-test\documents\controles')
     for role,uid in [('writer',1),('verifier',1),('approver',4)]:
-        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(uid));function.setText('Fonction '+role);deadline.setText('25/11/2026')
+        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(uid));deadline.setText('25/11/2026')
     folder=Path(root)/'recovery-files';folder.mkdir();resolve=lambda path:folder/ntpath.basename(path)
     client=DocumentFiles(api,Path(root)/'recovery-journal',resolve)
     operation=api.request('/quality/workflow/prepare',form.payload());did=client.execute(operation)['id']
@@ -98,9 +101,9 @@ def check_comments(api,window,root):
     from types import SimpleNamespace
     form=WorkflowForm(api,window,api.request('/quality'))
     form.doc_type.setCurrentIndex(form.doc_type.findData('PO'));form.process_code.setCurrentIndex(form.process_code.findData('RSE'))
-    form.title.setText('Commentaires fictifs');form.effect_date.setText('23/11/2026');form.folder.setText(r'\\partage-test\documents\controles')
+    form.title.setText('Commentaires fictifs');form.folder.setText(r'\\partage-test\documents\controles')
     for role in ('writer','verifier','approver'):
-        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(api.user['id']));function.setText('Fonction test');deadline.setText('25/11/2026')
+        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(api.user['id']));deadline.setText('25/11/2026')
     folder=Path(root)/'comment-files';folder.mkdir();resolve=lambda path:folder/ntpath.basename(path)
     files=DocumentFiles(api,Path(root)/'comment-journal',resolve)
     operation=api.request('/quality/workflow/prepare',form.payload());did=files.execute(operation)['id']

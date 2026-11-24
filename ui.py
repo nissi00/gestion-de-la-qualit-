@@ -25,7 +25,7 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','space_creation','global_quality_registry','shared_space_read','task_mail_options'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','space_creation','global_quality_registry','shared_space_read','task_mail_options','account_functions','automatic_effect_date'} if demo else set()
         self.quality_panel=None
         self.document_register_panel=None
         self.modeling_panel=None
@@ -733,7 +733,7 @@ class MainWindow(QMainWindow):
         tabs=QTabWidget();accounts=QWidget();al=QVBoxLayout(accounts);al.setContentsMargins(16,16,16,16);ar=QHBoxLayout()
         ar.addWidget(label('Sélectionnez un compte. Les mots de passe provisoires doivent être changés à la connexion.','subtitle',True),1);al.addLayout(ar)
         self.account_users={u['id']:u for u in data['users']}
-        self.accounts_table=table(['Nom','Identifiant','Adresse mail','Rôle','État'],[(u['name'],u['username'],u['email'],'Administrateur' if u['admin'] else 'Utilisateur',
+        self.accounts_table=table(['Nom','Identifiant','Adresse mail','Fonction','Rôle','État'],[(u['name'],u['username'],u['email'],u.get('job_title',''),'Administrateur' if u['admin'] else 'Utilisateur',
                 'Désactivé' if not u.get('active',1) else 'Mot de passe provisoire' if u.get('must_change_password') else 'Actif') for u in data['users']])
         for i,u in enumerate(data['users']):self.accounts_table.item(i,0).setData(Qt.UserRole,u['id'])
         if data['users']:self.accounts_table.selectRow(0)
@@ -817,11 +817,14 @@ class MainWindow(QMainWindow):
     def edit_account(self):
         user=self.selected_account();d=Form('Modifier le compte','L’identifiant doit être unique. Les changements de droits ou d’identifiant ferment les sessions de ce compte.',self)
         name,username,email=QLineEdit(user['name']),QLineEdit(user['username']),QLineEdit(user['email'])
+        job_title=QLineEdit(user.get('job_title',''));job_title.setMaxLength(200)
+        job_title.setEnabled('account_functions' in self.server_features)
         admin=QCheckBox('Administrateur — accès à tous les espaces');admin.setChecked(bool(user['admin']))
-        for caption,w in [('Nom complet',name),('Identifiant',username),('Adresse mail',email),('Rôle',admin)]:d.form.addRow(caption,w)
+        for caption,w in [('Nom complet',name),('Identifiant',username),('Adresse mail',email),('Fonction',job_title),('Rôle',admin)]:d.form.addRow(caption,w)
         d.relogin=False
         def save():
             payload=dict(name=name.text(),username=username.text(),email=email.text(),admin=admin.isChecked())
+            if 'account_functions' in self.server_features:payload['job_title']=job_title.text()
             result=self.api.request(f'/users/{user["id"]}',payload)
             if self.api.user['id']==user['id']:
                 d.relogin=username.text().strip()!=user['username'] or bool(admin.isChecked())!=bool(user['admin'])
@@ -871,9 +874,13 @@ class MainWindow(QMainWindow):
     def new_user(self):
         d=Form('Créer un compte','Définissez un mot de passe provisoire. La personne devra le remplacer à sa première connexion.',self)
         name,username,email,password=QLineEdit(),QLineEdit(),QLineEdit(),PasswordField();password.setPlaceholderText('12 caractères minimum')
+        job_title=QLineEdit();job_title.setMaxLength(200);job_title.setEnabled('account_functions' in self.server_features)
         admin=QCheckBox('Administrateur — accès à tous les espaces')
-        for title,w in [('Nom complet',name),('Identifiant',username),('Adresse mail',email),('Mot de passe',password),('Rôle',admin)]:d.form.addRow(title,w)
-        def save():self.api.request('/users',dict(name=name.text(),username=username.text(),email=email.text(),password=password.text(),admin=admin.isChecked()));password.clear()
+        for title,w in [('Nom complet',name),('Identifiant',username),('Adresse mail',email),('Fonction',job_title),('Mot de passe',password),('Rôle',admin)]:d.form.addRow(title,w)
+        def save():
+            payload=dict(name=name.text(),username=username.text(),email=email.text(),password=password.text(),admin=admin.isChecked())
+            if 'account_functions' in self.server_features:payload['job_title']=job_title.text()
+            self.api.request('/users',payload);password.clear()
         self.save_form(d,save)
         if d.exec()==QDialog.Accepted:self.administration()
 

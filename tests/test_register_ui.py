@@ -102,6 +102,18 @@ class RegisterUITests(unittest.TestCase):
         self.assertEqual(self.app.clipboard().text(),'Sentinelle')
         self.assertEqual(self.panel.documents_table.rowCount(),0)
 
+    def test_effect_date_column_stays_visible_and_is_read_only(self):
+        doc=self.store.quality.save_document('test',None,dict(doc_type='PR',process_code='SMQ',
+            title='Date automatique',indice='A',status='En vigueur'))['document']
+        self.panel.reload();self.events()
+        columns=next(s['columns'] for s in self.panel.structure.state['layout']['sheets'] if s['id']=='native-master')
+        index=next(i for i,c in enumerate(columns) if c['id']=='effect_date')
+        table=self.panel.documents_table;item=table.item(0,index)
+        self.assertTrue(item.text())
+        self.assertFalse(bool(item.flags() & Qt.ItemIsEditable))
+        self.assertIsNone(item.data(META))
+        self.assertEqual(self.store.quality.snapshot('test',None)['documents'][0]['effect_date'],doc['effect_date'])
+
     def test_import_preview_real_save_reopen_and_cell_delegate_edits_server(self):
         path = Path(self.tmp.name)/'exemple.xlsx'
         workbook(path, [('Suivi libre', cells([['Libellé', 'Montant'], ['Avant', 12]]))])

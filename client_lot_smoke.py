@@ -44,7 +44,7 @@ def run_check(destination):
                 form=DocumentForm(panel)
                 form.doc_type.setCurrentIndex(form.doc_type.findData('REG'))
                 form.process_code.setCurrentIndex(form.process_code.findData('STR'))
-                form.title.setText('loi de france');form.indice.setText('A');form.effect_date.setText('12/11/2026')
+                form.title.setText('loi de france');form.indice.setText('A')
                 form.writer.setCurrentText('Rédacteur');form.verifier.setCurrentText('Vérificateur');form.approver.setCurrentText('Approbateur')
                 form.status.setCurrentText('En rédaction');form.classification.setCurrentText('Interne')
                 form.location.setText(r'\\serveur\qualite\document-fictif.docx');form.save()

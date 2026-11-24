@@ -164,7 +164,7 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(Error,'autre empreinte'):
             self.store.workflow.update_operation('3',op['id'],'intent',proof)
     def test_process_roles_distinct_dates_and_formats_enforced(self):
-        for changes in [dict(writer_id=3),dict(verifier_id=4),dict(writing_due='2026-11-26'),dict(approval_due=''),dict(doc_type='FTE',format='docx'),dict(writer_function=''),dict(writer_id=True)]:
+        for changes in [dict(writer_id=3),dict(verifier_id=4),dict(writing_due='2026-11-26'),dict(approval_due=''),dict(doc_type='FTE',format='docx'),dict(writer_id=True)]:
             with self.assertRaises(Error,msg=str(changes)):self.store.workflow.prepare('1',self.data(**changes))
         self.create(process_code='SMQ',writer_id=2,verifier_id=2,approver_id=2)
     def test_file_collision_does_not_create_registry_record_or_overwrite(self):
@@ -369,7 +369,7 @@ class WorkflowTests(unittest.TestCase):
         did=self.create()
         self.store.quality.assign_documents('1',1,dict(document_ids=[did]));self.transition(did,2)
         snapshot=self.store.workflow.snapshot('4',did);old=snapshot['document'];wf=snapshot['workflow']
-        data=self.data(kind='edit',document_id=did,version=old['version'],workflow_version=wf['version'],writer_function='Nouvelle fonction')
+        data=self.data(kind='edit',document_id=did,version=old['version'],workflow_version=wf['version'],title='Nouvelle consigne documentaire')
         op=self.store.workflow.prepare('4',data);self.files(4).execute(op)
         self.assertEqual(self.store.workflow.snapshot('1',did)['workflow']['stage'],'writing')
 

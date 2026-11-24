@@ -398,7 +398,8 @@ class StructureController:
         sorting = table.isSortingEnabled(); table.setSortingEnabled(False)
         columns = next(s['columns'] for s in self.state['layout']['sheets'] if s['id'] == 'native-master')
         docs = {d['id']: d for d in self.panel.snapshot.get('documents', [])}
-        editable = {'title', 'effect_date', 'writer', 'verifier', 'approver', 'status', 'classification', 'location'}
+        editable = {'title', 'writer', 'verifier', 'approver', 'status', 'classification', 'location'}
+        if 'automatic_effect_date' not in self.panel.snapshot.get('features',[]):editable.add('effect_date')
         self.native_headers()
         for row in range(table.rowCount()):
             first = table.item(row, 0)

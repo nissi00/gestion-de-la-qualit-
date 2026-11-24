@@ -13,9 +13,10 @@ from datetime import date
 
 from core import Error, stamp
 from document_naming import document_name, DOCUMENT_REQUIRED
+from document_statuses import migrate_statuses, normalize_status, normalize_statuses
 
 
-STATUSES = ('En vigueur', 'En rédaction', 'En approbation', 'A réviser', 'Obsolète')
+STATUSES = ('En vigueur', 'En rédaction', 'En approbation', 'En validation', 'Obsolète')
 CODE = re.compile(r'[A-Z0-9][A-Z0-9&_.]{0,31}\Z')
 MAX_ROWS = 5000
 MAX_NUMBER = 999999999
@@ -53,6 +54,13 @@ def default_settings():
         'people': []},
         'cover': {key: '' for key in ('title', 'reference', 'indice', 'effect_date',
                                      'classification', 'writer', 'verifier', 'approver')}}
+
+
+def effective_date(status, old=None):
+    """Date serveur à la mise en vigueur ; les dates historiques restent conservées."""
+    if old and (status != 'En vigueur' or old['status'] == 'En vigueur'):
+        return old['effect_date']
+    return date.today().isoformat() if status == 'En vigueur' else ''
 
 
 def next_index(value):
@@ -146,7 +154,7 @@ def _settings(data):
         values = [_string(row, key, True, limit) for row in rows]
         if len(values) != len(set(values)):
             raise Error(f'Valeur dupliquée dans « {key} ».')
-        catalogs[key] = values
+        catalogs[key] = normalize_statuses(values) if key == 'statuses' else values
     # Le cycle documentaire est celui du registre Excel : cinq états déclaratifs.
     if set(catalogs['statuses']) != set(STATUSES):
         raise Error('Le registre utilise les cinq statuts documentaires prédéfinis.')
@@ -210,6 +218,7 @@ class QualityStore:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN verifier TEXT NOT NULL DEFAULT ''")
             if 'review_months_override' not in {row['name'] for row in c.execute('PRAGMA table_info(quality_documents)')}:
                 c.execute('ALTER TABLE quality_documents ADD COLUMN review_months_override INTEGER')
+            migrate_statuses(c, stamp())
 
     def _access(self, c, token, pid, write=False, manage=False):
         u = self.store.user(c, token)
@@ -345,6 +354,7 @@ class QualityStore:
             if key in ('doc_type', 'process_code'):
                 continue
             values[key] = _date(values[key]) if key == 'effect_date' else _string(values[key], key, key == 'title')
+        values['status'] = normalize_status(values['status'])
         cat = settings['catalogs']
         if values['doc_type'] not in {r['code'] for r in cat['types']}:
             raise Error('Type documentaire absent du catalogue.')
@@ -373,7 +383,7 @@ class QualityStore:
         result['name'] = doc.get('title', '')
         result['display_name'] = document_name(doc)
         result['review_date'], result['review_alert'] = '', ''
-        if doc['status'] in ('En vigueur', 'A réviser') and doc['effect_date']:
+        if doc['status'] in ('En vigueur', 'En validation') and doc['effect_date']:
             original = date.fromisoformat(doc['effect_date'])
             months = doc.get('review_months_override')
             offset = original.year * 12 + original.month - 1 + (months if months is not None else settings['review_months'])
@@ -463,7 +473,7 @@ class QualityStore:
                     numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
                                         reference=_reference(kind['code'], process['code'], n)))
             return {'process': p, 'can_edit': not bool(p['archived']) and (pid is None or self.store.can_write(c,u,p)), 'can_manage': bool(manager),
-                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping','document_names','document_workflow'], 'history': history, 'settings': settings, 'next_numbers': numbers,
+                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping','document_names','document_workflow','automatic_effect_date'], 'history': history, 'settings': settings, 'next_numbers': numbers,
                     'stats': {'total': len(docs), 'by_status': by_status,
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
                               'due_soon': sum(d['review_alert'] == '< 3 mois' for d in docs),
@@ -487,6 +497,8 @@ class QualityStore:
                 if missing:
                     raise Error('Champs obligatoires : ' + ', '.join(missing) + '.')
             settings = self._get_settings(c, pid)
+            status = normalize_status(data.get('status', old['status'] if old else 'En rédaction'))
+            data = dict(data, effect_date=effective_date(status, old))
             values = self._metadata(data, settings, old)
             if old and values['indice'] != old['indice']:
                 raise Error('Utilisez la déclaration de révision pour changer l’indice.')
@@ -545,9 +557,10 @@ class QualityStore:
                 raise Error('Utilisez Nouvelle révision du circuit documentaire pour créer le fichier au nouvel indice.',409)
             self._version(data, old)
             settings = self._get_settings(c, pid)
-            required = ('indice', 'effect_date', 'status', 'nature', 'reason', 'writer', 'approver')
-            revision = {key: (_date(data.get(key), required=True) if key == 'effect_date'
-                              else _string(data.get(key), key, True)) for key in required}
+            required = ('indice', 'status', 'nature', 'reason', 'writer', 'approver')
+            revision = {key: _string(data.get(key), key, True) for key in required}
+            revision['status'] = normalize_status(revision['status'])
+            revision['effect_date'] = effective_date(revision['status'])
             revision['verifier'] = _string(data.get('verifier', old['verifier']), 'verifier')
             revision['indice'] = _string(revision['indice'].upper(), 'indice', True)
             if revision['indice'] == old['indice'].upper():

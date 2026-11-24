@@ -56,7 +56,7 @@ class LinkUITests(LinkFixture):
         w.quality_registry();registry=w.quality_panel;registry.select_document(doc['id'])
         def edit(form):
             self.assertIsInstance(form,DocumentForm)
-            form.indice.setText('A');form.effect_date.setText('01/01/2026')
+            form.indice.setText('A');self.assertFalse(hasattr(form,'effect_date'))
             form.writer.setCurrentText('Rédacteur');form.approver.setCurrentText('Approbateur')
             form.classification.setCurrentText('Interne')
             self.assertEqual(checked_ids(form.task_links),[2])

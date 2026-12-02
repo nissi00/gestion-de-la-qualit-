@@ -54,6 +54,7 @@ class MainWindow(QMainWindow):
         tr.addWidget(label('● Démonstration locale' if demo else '● Serveur interne','eyebrow'))
         self.login_button=button('Se connecter',self.action(self.login));tr.addWidget(self.login_button);r.addWidget(top)
         self.mail_banner=label('','note',True);r.addWidget(self.mail_banner)
+        self.mail_banner.hide()
         self.content=QVBoxLayout();self.content.setContentsMargins(28,22,28,22);r.addLayout(self.content,1);base.addWidget(right,1)
         self.statusBar().showMessage('Prêt · Les détails sont réservés aux personnes autorisées.')
         self.session();self.home()
@@ -202,9 +203,16 @@ class MainWindow(QMainWindow):
         return layout
 
     def heading(self,layout,eyebrow,title,subtitle,controls=()):
-        row=QHBoxLayout();texts=QVBoxLayout();texts.setSpacing(5)
-        texts.addWidget(label(eyebrow.upper(),'eyebrow'));texts.addWidget(label(title,'title',True));texts.addWidget(label(subtitle,'subtitle',True));row.addLayout(texts,1)
-        for w in controls:row.addWidget(w)
+        row=QHBoxLayout()
+        texts=QVBoxLayout()
+        texts.setSpacing(5)
+        texts.addWidget(label(eyebrow.upper(),'eyebrow'))
+        texts.addWidget(label(title,'title',True))
+        if subtitle:
+            texts.addWidget(label(subtitle,'subtitle',True))
+        row.addLayout(texts,1)
+        for w in controls:
+            row.addWidget(w)
         layout.addLayout(row)
 
     def metrics(self,layout,values):
@@ -322,34 +330,59 @@ class MainWindow(QMainWindow):
         self.tid=focus_tid if focus_tid is not None else state.get('tid',self.tid)
         tasks=detail['tasks'];p=detail['process']
         if self.tid not in {t['id'] for t in tasks}:self.tid=tasks[0]['id'] if tasks else None
-        layout=self.page();controls=[button('← Accueil',self.action(self.home)),button('Actualiser',self.action(self.open_process,pid))]
+        layout=self.page()
+        controls=[
+            button('← Accueil',self.action(self.home)),
+            button('Actualiser',self.action(self.open_process,pid))
+        ]
         if detail.get('can_manage',detail['manager']) and 'archives' in self.server_features:
-            block=QWidget();block_layout=QVBoxLayout(block);block_layout.setContentsMargins(0,0,0,0)
-            navigation=QHBoxLayout();navigation.addStretch()
-            for widget in controls:navigation.addWidget(widget)
-            block_layout.addLayout(navigation)
-            management=QHBoxLayout()
-            if not p.get('archived'):management.addWidget(button('Modifier l’espace',self.action(self.edit_process)))
-            management.addWidget(button('Restaurer l’espace' if p.get('archived') else 'Archiver l’espace',self.action(self.archive_process,not bool(p.get('archived')))))
-            management.addWidget(button('Supprimer l’espace',self.action(self.delete_process)))
-            block_layout.addLayout(management);controls=[block]
-        self.heading(layout,space_kind_label(p['kind']),p['title'],p['description'],controls)
+            if not p.get('archived'):
+                controls.append(button('Modifier l’espace',self.action(self.edit_process)))
+            controls.append(button('Restaurer l’espace' if p.get('archived') else 'Archiver l’espace',self.action(self.archive_process,not bool(p.get('archived')))))
+            controls.append(button('Supprimer l’espace',self.action(self.delete_process)))
+        self.heading(layout,space_kind_label(p['kind']),p['title'],'',controls)
         self.process_metrics=self.metrics(layout,[(f"{sum(t['status']=='Terminée' for t in tasks)}/{len(tasks)}",'tâches terminées','Suivi de la réalisation'),
                              (sum(late(t) for t in tasks),'en retard','Échéance dépassée, hors annulation'),
                              (sum(t['required_doc'] and not t.get('available_doc_count',t['doc_count']) and t['status']!='Annulée' for t in tasks),'documents attendus','Tâches sans justificatif requis')])
         tabs=QTabWidget();planning_page=QWidget();planning_page_layout=QVBoxLayout(planning_page);planning_page_layout.setContentsMargins(0,0,0,0)
         planning=QWidget();pl=QVBoxLayout(planning);pl.setContentsMargins(12,12,12,12)
-        actions=QHBoxLayout();self.include_archives=QCheckBox('Inclure les tâches archivées');self.include_archives.setChecked(bool(archive));self.include_archives.setEnabled('archives' in self.server_features);actions.addWidget(self.include_archives);actions.addStretch()
-        if detail['manager']:actions.addWidget(button('+ Nouvelle tâche',self.action(self.edit_task,None),True))
+        actions=QHBoxLayout()
+        self.include_archives=QCheckBox('Inclure les tâches archivées')
+        self.include_archives.setChecked(bool(archive))
+        self.include_archives.setEnabled('archives' in self.server_features)
+        actions.addWidget(self.include_archives)
         actions.setContentsMargins(12,12,12,0);planning_page_layout.addLayout(actions)
         if p.get('archived'):pl.addWidget(label('ESPACE ARCHIVÉ · Consultation de l’historique et des documents en lecture seule.','note',True))
-        legend=QHBoxLayout();legend.addWidget(label('PLANNING GANTT','eyebrow'))
-        self.export_pdf_button=button('Exporter en PDF',self.action(self.export_planning_pdf));legend.addWidget(self.export_pdf_button)
+        self.gantt=CalendarPlanner(tasks)
+
+        planning_header=QHBoxLayout()
+        planning_header.addWidget(label('PLANNING GANTT','eyebrow'))
+        planning_header.addWidget(self.gantt.filters_bar)
+
+        self.export_pdf_button=button('Exporter en PDF',self.action(self.export_planning_pdf))
+        planning_header.addWidget(self.export_pdf_button)
+        planning_header.addStretch(1)
+        planning_header.setContentsMargins(0,0,0,0)
+        actions.addLayout(planning_header,1)
+        if detail['manager']:
+            actions.addWidget(button('+ Nouvelle tâche',self.action(self.edit_task,None),True))
+        legend=QHBoxLayout()
         legend.addStretch()
-        for title,color in [('● En cours','#006a7b'),('● À faire','#426d95'),('● Terminée','#20948b'),('● Retard','#ce5860'),('! Document attendu','#c76d13')]:
-            w=label(title);w.setStyleSheet(f'color:{color};font-size:11px;');legend.addWidget(w)
-        pl.addLayout(legend);splitter=QSplitter(Qt.Horizontal)
-        self.gantt=CalendarPlanner(tasks);splitter.addWidget(self.gantt);self.process_splitter=splitter
+        for title,color in [
+            ('● En cours','#006a7b'),
+            ('● À faire','#426d95'),
+            ('● Terminée','#20948b'),
+            ('● Retard','#ce5860'),
+            ('! Document attendu','#c76d13')
+        ]:
+            w=label(title)
+            w.setStyleSheet(f'color:{color};font-size:11px;')
+            legend.addWidget(w)
+
+        pl.addLayout(legend)
+        splitter=QSplitter(Qt.Horizontal)
+        splitter.addWidget(self.gantt)
+        self.process_splitter=splitter
         docs_panel=QWidget();docs_panel.setMinimumWidth(270);dl=QVBoxLayout(docs_panel);dl.setContentsMargins(12,3,3,3);dl.setSpacing(8)
         self.task_title=label('','cardTitle',True);dl.addWidget(self.task_title)
         self.task_meta=label('','subtitle',True);dl.addWidget(self.task_meta)
@@ -369,7 +402,8 @@ class MainWindow(QMainWindow):
         else:self.archive_task_button,self.delete_task_button=None,None
         doc_scroll=QScrollArea();doc_scroll.setWidgetResizable(True);doc_scroll.setMinimumWidth(290);doc_scroll.setMaximumWidth(380);doc_scroll.setWidget(docs_panel);splitter.addWidget(doc_scroll);splitter.setSizes([840,310])
         splitter.setMinimumHeight(430)
-        pl.addWidget(splitter,1);pl.addWidget(label('Cliquez sur une tâche pour ses documents. Double-cliquez pour sa fiche. Trait orange : aujourd’hui.','subtitle'))
+        pl.addWidget(splitter,1)
+        pl.addWidget(self.gantt.summary)
         planning.setMinimumHeight(560)
         self.planning_scroll=QScrollArea();self.planning_scroll.setWidgetResizable(True);self.planning_scroll.setWidget(planning)
         planning_page_layout.addWidget(self.planning_scroll,1)

@@ -12,7 +12,7 @@ from PySide6.QtCore import QDate, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractScrollArea, QComboBox, QDateEdit, QHBoxLayout, QLabel,
-    QPushButton, QVBoxLayout, QWidget,
+    QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 
@@ -394,7 +394,9 @@ class CalendarPlanner(QWidget):
             navigation.addWidget(button)
         navigation.addStretch()
         secondary_layout.addLayout(navigation)
-        dates = QHBoxLayout()
+        self.filters_bar = QWidget(self)
+        dates = QHBoxLayout(self.filters_bar)
+        dates.setContentsMargins(0, 0, 0, 0)
         self.start_edit, self.end_edit = QDateEdit(), QDateEdit()
         for title, editor in [('Début', self.start_edit), ('Fin', self.end_edit)]:
             editor.setDisplayFormat('dd/MM/yyyy')
@@ -411,7 +413,7 @@ class CalendarPlanner(QWidget):
         self.mode_box.addItems(SCALES)
         dates.addWidget(self.mode_box)
         dates.addStretch()
-        layout.addLayout(dates)
+        layout.addWidget(self.filters_bar)
         presets = QHBoxLayout()
         for text, callback in [('Ce mois', self.go_today), ('3 prochains mois', self.three_months), ('Tout le projet', self.whole_project)]:
             button = QPushButton(text)
@@ -434,7 +436,9 @@ class CalendarPlanner(QWidget):
         layout.addWidget(self.view, 1)
         self.summary = QLabel()
         self.summary.setObjectName('subtitle')
-        self.summary.setWordWrap(True)
+        self.summary.setStyleSheet('font-size:11px;')
+        self.summary.setWordWrap(False)
+        self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.summary)
         self.mode_box.currentTextChanged.connect(self._change_mode)
         self.set_range(*month_bounds(self._today), mode='Jour')
@@ -486,8 +490,12 @@ class CalendarPlanner(QWidget):
         self.view.set_range(start, end, mode)
         self.range_error.clear()
         self.range_error.hide()
-        self.summary.setText(f'{len(self.visible_tasks)} tâche(s) sur la période · {self.view.days} jours · '
-                             f'Aujourd’hui : {self._today:%d/%m/%Y} · Trait orange : aujourd’hui · Maj + molette : défilement horizontal')
+        self.summary.setText(
+            f'{len(self.visible_tasks)} tâche(s) sur la période · {self.view.days} jours · '
+            f'Aujourd’hui (trait orange) : {self._today:%d/%m/%Y} · '
+            'Clic : documents · Double-clic : fiche · Maj + molette : défilement horizontal'
+        )
+        self.summary.setToolTip(self.summary.text())
         if center is not None:
             self.view.center_date(center)
         self.range_changed.emit()

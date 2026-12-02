@@ -223,7 +223,8 @@ class ManagementUITests(unittest.TestCase):
         w=self.window;w.open_process(1)
         for width,height in [(1120,700),(1280,800)]:
             w.resize(width,height);self.events()
-            self.assertGreaterEqual(w.gantt.summary.geometry().top(),w.gantt.view.geometry().bottom())
+            self.assertGreaterEqual(w.gantt.summary.mapTo(w,w.gantt.summary.rect().topLeft()).y(),
+                                    w.gantt.view.mapTo(w,w.gantt.view.rect().bottomLeft()).y())
             self.assertGreater(w.gantt.view.viewport().height(),w.gantt.view.HEADER+40)
             self.assertGreater(w.planning_scroll.verticalScrollBar().maximum(),0)
 

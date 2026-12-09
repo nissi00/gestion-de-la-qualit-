@@ -156,7 +156,7 @@ class DocumentMetadataTests(unittest.TestCase):
         for spelling in ('A réviser','À réviser'):
             with self.subTest(status=spelling):
                 settings = default_settings()
-                settings['catalogs']['statuses'] = [spelling if s=='En validation' else s for s in settings['catalogs']['statuses']]
+                settings['catalogs']['statuses'] = [spelling if s=='En vérification' else s for s in settings['catalogs']['statuses']]
                 number = 41 if spelling=='A réviser' else 42
                 with self.store.connect() as c:
                     user = self.store.user(c,'1')
@@ -165,23 +165,23 @@ class DocumentMetadataTests(unittest.TestCase):
                              status=spelling,effect_date='2020-02-29')]),append=True)
         docs = self.store.quality.snapshot('1',None)['documents']
         self.assertEqual(len(docs),2)
-        self.assertTrue(all(d['status']=='En validation' and d['effect_date']=='2020-02-29' for d in docs))
+        self.assertTrue(all(d['status']=='En vérification' and d['effect_date']=='2020-02-29' for d in docs))
 
     def test_old_status_migration_is_idempotent_and_keeps_assignments_dates_and_history(self):
         q = self.store.quality
         doc = q.save_document('1',1,dict(doc_type='PR',process_code='SMQ',title='Migration'))['document']
         settings = default_settings()
-        settings['catalogs']['statuses'] = ['A réviser' if s=='En validation' else s for s in settings['catalogs']['statuses']]
+        settings['catalogs']['statuses'] = ['A réviser' if s=='En vérification' else s for s in settings['catalogs']['statuses']]
         with self.store.connect() as c:
             c.execute("UPDATE quality_documents SET status='À réviser',effect_date='2020-02-29' WHERE id=?",(doc['id'],))
             q._save_settings(c,None,settings)
         migrated = Store(self.root/'db');migrated.sessions = self.store.sessions
         snap = migrated.quality.snapshot('1',None)
         current = snap['documents'][0]
-        self.assertEqual((current['pid'],current['status'],current['effect_date']),(1,'En validation','2020-02-29'))
+        self.assertEqual((current['pid'],current['status'],current['effect_date']),(1,'En vérification','2020-02-29'))
         self.assertEqual(current['version'],doc['version']+1)
         self.assertEqual(snap['history'],[])
-        self.assertIn('En validation',snap['settings']['catalogs']['statuses'])
+        self.assertIn('En vérification',snap['settings']['catalogs']['statuses'])
         again = Store(self.root/'db');again.sessions = self.store.sessions
         self.assertEqual(again.quality.snapshot('1',None)['documents'][0],current)
 

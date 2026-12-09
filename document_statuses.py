@@ -1,11 +1,11 @@
 """Conversion des anciens statuts documentaires."""
 import json
 
-OLD_STATUSES = ("A réviser", "À réviser")
+OLD_STATUSES = ("A réviser", "À réviser", "En validation")
 
 
 def normalize_status(value):
-    return "En validation" if value in OLD_STATUSES else value
+    return "En vérification" if value in OLD_STATUSES else value
 
 
 def normalize_statuses(values):
@@ -15,8 +15,8 @@ def normalize_statuses(values):
 def migrate_statuses(connection, now):
     connection.execute(
         "UPDATE quality_documents SET status=?, version=version+1, updated_at=? "
-        "WHERE status IN (?, ?)",
-        ("En validation", now, *OLD_STATUSES),
+        "WHERE status IN (?, ?, ?)",
+        ("En vérification", now, *OLD_STATUSES),
     )
     rows = connection.execute(
         "SELECT rowid AS settings_rowid, data FROM quality_settings"

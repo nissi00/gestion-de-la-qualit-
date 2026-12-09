@@ -87,7 +87,8 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(len(settings['catalogs']['processes']), 23)
         self.assertEqual(len(settings['catalogs']['types']), 7)
         self.assertIn('R&D', {r['code'] for r in settings['catalogs']['processes']})
-        self.assertNotIn('En vérification', settings['catalogs']['statuses'])
+        self.assertIn('En vérification', settings['catalogs']['statuses'])
+        self.assertNotIn('En validation', settings['catalogs']['statuses'])
         self.assertEqual(settings['catalogs']['people'], [])
         labels = {r['code']: r['label'] for key in ('processes', 'types') for r in settings['catalogs'][key]}
         for code, expected in {'ETAG': 'Étalonnage Générateur', 'FORM': 'Formation Externe',
@@ -275,7 +276,7 @@ class QualityTests(unittest.TestCase):
     def test_field_types_bounds_dates_and_unknown_catalog_values(self):
         for changes in ({'title': ''}, {'title': 'x' * 501}, {'writer': 'x' * 201}, {'location': 'x' * 2001},
                         {'indice': []},
-                        {'status': 'En vérification'}, {'classification': 'Inconnu'}, {'doc_type': 'ZZ'},
+                        {'status': 'Statut inconnu'}, {'classification': 'Inconnu'}, {'doc_type': 'ZZ'},
                         {'process_code': 'SMQ-INVALID'}, {'process_code': None}):
             self.error(400, lambda changes=changes: self.create(**changes))
         self.assertEqual(self.count('quality_documents'), 0)

@@ -357,6 +357,8 @@ class StructureController:
         tabs = self.panel.tabs; tabs.blockSignals(True)
         while tabs.count(): tabs.removeTab(0)
         for sheet in default_layout()['sheets']:
+            if sheet['kind'] == 'revision':
+                continue
             page = self.native_pages[sheet['kind']]; page.setProperty('sheet_id', sheet['id']); tabs.addTab(page, sheet['name'])
             if sheet['kind'] in ('master', 'history'):
                 table = self.panel.documents_table if sheet['kind'] == 'master' else self.panel.history_table
@@ -375,6 +377,8 @@ class StructureController:
         self.free_pages = {}
         while tabs.count(): tabs.removeTab(0)
         for sheet in self.state['layout']['sheets']:
+            if sheet['kind'] == 'revision':
+                continue
             if sheet['kind'] == 'table':
                 page = FreeSheet(self, sheet); self.free_pages[sheet['id']] = page
                 if sheet['id'] in positions:
@@ -391,6 +395,8 @@ class StructureController:
             sheet = next(s for s in self.state['layout']['sheets'] if s['id'] == sid)
             labels=[('Nom' if sid=='native-master' and c['id']=='title' and c['label'] in ('Intitulé','Intitulé du document') else c['label']) for c in sheet['columns']]
             widget.setColumnCount(len(sheet['columns'])); widget.setHorizontalHeaderLabels(labels)
+            for index, column in enumerate(sheet['columns']):
+                widget.setColumnHidden(index, sid == 'native-master' and column['id'] == 'number')
 
     def decorate_master(self):
         if not self.state: return

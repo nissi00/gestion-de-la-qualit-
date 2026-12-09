@@ -156,9 +156,9 @@ class RegisterUITests(unittest.TestCase):
 
     def test_small_arrows_activate_only_after_eight_tabs_and_plus_adds_sheet(self):
         s = self.panel.structure
-        self.assertEqual(self.panel.tabs.count(), 7); self.assertFalse(s.left.isEnabled()); self.assertFalse(s.right.isEnabled())
-        self.add(); self.assertEqual(self.panel.tabs.count(), 8); self.assertFalse(s.right.isEnabled())
-        layout = s.state['layout']; layout['sheets'].append(free_sheet('Neuvième feuille'))
+        self.assertEqual(self.panel.tabs.count(), 6); self.assertFalse(s.left.isEnabled()); self.assertFalse(s.right.isEnabled())
+        self.add(); self.assertEqual(self.panel.tabs.count(), 7); self.assertFalse(s.right.isEnabled())
+        layout = s.state['layout']; layout['sheets'].extend([free_sheet('Neuvième feuille'), free_sheet('Dixième feuille')])
         self.store.register.save_layout('test', None, layout); self.panel.reload(); self.events()
         self.assertTrue(s.right.isEnabled()); s.right.click(); self.events()
         self.assertTrue(s.left.isEnabled()); self.assertEqual(self.panel.tabs.currentIndex(), 8)
@@ -198,7 +198,7 @@ class RegisterUITests(unittest.TestCase):
         self.assertIn('2 feuille(s) rattachée(s)',dialog.summary.text())
         self.assertEqual(dialog.payload['added_sheets'],0)
         dialog.save();self.assertEqual(dialog.result(),QDialog.Accepted);self.panel.reload();self.events()
-        self.assertEqual(self.panel.tabs.count(),7);self.assertEqual(self.panel.tabs.currentIndex(),0)
+        self.assertEqual(self.panel.tabs.count(),6);self.assertEqual(self.panel.tabs.currentIndex(),0)
         self.assertEqual(self.panel.documents_table.rowCount(),1)
         self.assertEqual(self.panel.documents_table.item(0,self.panel.documents_table.columnCount()-1).text(),'Paris')
         table=self.panel.history_table;self.assertEqual(table.item(0,table.columnCount()-1).text(),'Note source')

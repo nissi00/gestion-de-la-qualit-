@@ -290,7 +290,7 @@ class QualityUITests(unittest.TestCase):
         self.assertEqual(replacement.documents_table.horizontalScrollBar().value(), 400)
         replacement.deleteLater()
 
-    def test_sort_numbers_and_french_dates_then_edit_the_selected_identifier(self):
+    def test_hidden_number_is_retained_and_french_dates_sort_then_edit_the_selected_identifier(self):
         documents = [sample_document(identifier) for identifier in (10, 2, 100)]
         for document, effect_date in zip(documents, ('2025-02-01', '2026-01-31', '2024-12-20')):
             document['effect_date'] = effect_date
@@ -310,8 +310,8 @@ class QualityUITests(unittest.TestCase):
             self.events()
             self.assertEqual(header.sortIndicatorOrder(), Qt.AscendingOrder)
         master = self.panel.documents_table
-        click_ascending(master, 4)
-        self.assertEqual([master.item(row, 4).text() for row in range(3)], ['2', '10', '100'])
+        self.assertTrue(master.isColumnHidden(4))
+        self.assertEqual({master.item(row, 4).text() for row in range(3)}, {'2', '10', '100'})
         self.assertEqual(self.panel.selected_document()['id'], 10)
         click_ascending(master, 6)
         self.assertEqual([master.item(row, 6).text() for row in range(3)], ['20/12/2024', '01/02/2025', '31/01/2026'])

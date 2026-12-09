@@ -61,7 +61,7 @@ class GlobalRegistryUITests(unittest.TestCase):
         w=self.window; side=w.nav_modeling.parentWidget().layout()
         self.assertEqual(side.indexOf(w.nav_quality),side.indexOf(w.nav_modeling)+1)
         w.quality_registry(); self.events(); self.assertIsNone(w.quality_panel.pid)
-        self.assertEqual(w.quality_panel.tabs.count(),7); self.assertTrue(w.quality_panel.can_manage)
+        self.assertEqual(w.quality_panel.tabs.count(),6); self.assertTrue(w.quality_panel.can_manage)
         w.open_process(1); self.events()
         names=[w._tabs.tabText(i) for i in range(w._tabs.count())]
         self.assertIn('Registre documentaire',names); self.assertIn('Identification',names)

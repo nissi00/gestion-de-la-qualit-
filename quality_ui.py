@@ -854,7 +854,7 @@ class QualityPanel(QWidget):
         metrics = [(str(total), 'Documents'), (str(active), 'En vigueur'),
                    (f'{active / total:.0%}' if total else '0 %', 'En vigueur / total'),
                    (str(statuses['En rédaction'] + statuses['En approbation']), 'En cours'),
-                   (str(statuses['En validation']), 'En validation'),
+                   (str(statuses['En vérification']), 'En vérification'),
                    (str(overdue), 'Revues en retard')]
         grid = QGridLayout()
         for i, (value, title) in enumerate(metrics):

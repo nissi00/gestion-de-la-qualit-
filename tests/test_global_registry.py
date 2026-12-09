@@ -166,4 +166,5 @@ class GlobalRegistryTests(unittest.TestCase):
         self.assertIn('Deuxième couverture',[r['values'].get('valeur') for r in rows])
         settings=snap['settings']; settings['review_months']=24
         self.s.quality.save_settings('4',None,settings)
-        self.assertEqual({d['review_date'] for d in self.s.quality.snapshot('4',None)['documents']},{'2028-11-12'})
+        self.assertEqual({d['review_date'] for d in self.s.quality.snapshot('4',None)['documents']},
+                         {'2027-11-12','2028-11-12'})

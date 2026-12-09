@@ -16,7 +16,7 @@ from document_naming import document_name, DOCUMENT_REQUIRED
 from widgets import Form, label, button, table, panel
 
 
-STATUSES = ['En vigueur', 'En rédaction', 'En approbation', 'En validation', 'Obsolète']
+STATUSES = ['En vigueur', 'En rédaction', 'En approbation', 'En vérification', 'Obsolète']
 DOCUMENT_COLUMNS = [
     ('reference', 'Référence'), ('display_name', 'Nom'), ('doc_type', 'Type'),
     ('process_code', 'Processus'), ('number', 'N°'), ('indice', 'Indice'),
@@ -131,6 +131,9 @@ def fill_table(widget, columns, rows):
                 item.setData(Qt.UserRole, row.get('id'))
             widget.setItem(i, j, item)
         widget.setRowHeight(i, 38)
+    number_column = next((i for i, (key, _) in enumerate(columns) if key == 'number'), None)
+    if number_column is not None:
+        widget.setColumnHidden(number_column, True)
     widget.setSortingEnabled(sorting)
 
 
@@ -269,6 +272,14 @@ class DocumentForm(QualityForm):
         self.verifier = combo(people, current.get('verifier', ''), editable=True)
         self.approver = combo(people, current.get('approver', ''), editable=True)
         self.status = combo(catalogs.get('statuses', STATUSES), current.get('status', ''))
+        self.review_period = None
+        if 'document_review_period' in owner.snapshot.get('features', []):
+            global_period = owner.snapshot.get('settings', {}).get('review_months', 36)
+            self.review_period = QSpinBox()
+            self.review_period.setRange(0, 1200)
+            self.review_period.setSuffix(' mois')
+            self.review_period.setSpecialValueText(f'Générale ({global_period} mois)')
+            self.review_period.setValue(int(current.get('review_months_override') or 0))
         self.classification = combo(catalogs.get('classifications', []), current.get('classification', ''))
         self.location = QLineEdit(current.get('location', ''))
         self.location.setPlaceholderText(r'\\serveur\partage\dossier\document.docx')
@@ -281,6 +292,9 @@ class DocumentForm(QualityForm):
         ]:
             if field is not self.verifier or 'document_verifier' in owner.snapshot.get('features', []):
                 self.form.addRow(caption, field)
+        if self.review_period is not None:
+            self.form.addRow('Périodicité de revue', self.review_period)
+            self.form.addRow(label('Laissez « Générale » pour suivre le réglage commun ; définissez un nombre de mois pour cette fiche uniquement.', 'subtitle', True))
         if not self.automatic_effect_date:self.form.addRow("Date d’effet *",self.effect_date)
         self.task_links = None
         if 'registry_task_links' in owner.snapshot.get('features', []):
@@ -319,6 +333,8 @@ class DocumentForm(QualityForm):
             location=self.location.text().strip(),
         )
         payload['indice'] = self.indice.text().strip()
+        if self.review_period is not None:
+            payload['review_months_override'] = self.review_period.value() or None
         if 'document_verifier' in self.owner.snapshot.get('features', []):
             payload['verifier'] = self.verifier.currentText().strip()
         if self.task_links is not None:
@@ -657,7 +673,7 @@ class QualityPanel(QWidget):
             ('Référencer un document', 'La référence associe le type, le code processus et un numéro. Le numéro est attribué à la sauvegarde ; l’aperçu de la prochaine référence ne le réserve pas. Une révision conserve la référence. Changer le type ou le processus demande une confirmation.'),
             ('Déclarer une révision', 'Modifiez les fichiers Word ou PDF hors de l’application puis renseignez la fiche de révision : indice, date d’effet, statut, nature et motif. Les rédacteurs, vérificateurs et approbateurs sont des noms déclarés ; aucun circuit de vérification ou d’approbation par compte n’est ajouté.'),
             ('Rendre obsolète', 'Modifiez le statut de la fiche en « Obsolète ». La ligne et son historique restent consultables. Il n’y a pas de suppression ni de réutilisation des numéros.'),
-            ('Suivre les revues', 'La prochaine revue est calculée à partir de la date d’effet, avec une périodicité de 36 mois par défaut, réglable. Une alerte est présentée dans les 90 jours avant l’échéance et en cas de retard. Une date d’effet absente laisse la revue non calculée.'),
+            ('Suivre les revues', 'La prochaine revue est calculée à partir de la date d’effet. Elle suit la périodicité générale, 36 mois par défaut, sauf si une périodicité propre est définie dans la fiche. Une alerte est présentée dans les 90 jours avant l’échéance et en cas de retard. Une date d’effet absente laisse la revue non calculée.'),
             ('Emplacement et import', 'Renseignez le fichier du serveur commun dans « Emplacement GED / lien ». « Ouvrir » dans le planning ouvre cet original. Enregistrer dans Word modifie ce fichier partagé. Le registre se met à jour manuellement. L’import Excel reprend seulement les métadonnées du registre dans un registre vide, sans exécuter de macros. Le fichier Excel source n’est pas conservé sur le serveur.'),
         ]:
             help_layout.addWidget(label(title, 'eyebrow'))

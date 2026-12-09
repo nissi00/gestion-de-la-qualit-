@@ -16,7 +16,7 @@ from document_naming import document_name, DOCUMENT_REQUIRED
 from document_statuses import migrate_statuses, normalize_status, normalize_statuses
 
 
-STATUSES = ('En vigueur', 'En rédaction', 'En approbation', 'En validation', 'Obsolète')
+STATUSES = ('En vigueur', 'En rédaction', 'En approbation', 'En vérification', 'Obsolète')
 CODE = re.compile(r'[A-Z0-9][A-Z0-9&_.]{0,31}\Z')
 MAX_ROWS = 5000
 MAX_NUMBER = 999999999

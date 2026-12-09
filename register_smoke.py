@@ -43,7 +43,9 @@ def run_check(destination):
                 panel.reload(); app.processEvents()
                 assert panel.structure.free_pages[sheet['id']].table.item(0, 0).text() == 'Après'
                 result.update(imported=True, edited=True, reopened=True)
-                layout = panel.structure.state['layout']; layout['sheets'].append(dict(id=identifier(), kind='table', name='Neuvième feuille', columns=[dict(id=identifier('c'), label='Texte', type='text', native=False, options=[])]))
+                layout = panel.structure.state['layout']; layout['sheets'].extend([
+                    dict(id=identifier(), kind='table', name=name, columns=[dict(id=identifier('c'), label='Texte', type='text', native=False, options=[])])
+                    for name in ('Neuvième feuille', 'Dixième feuille')])
                 api.request('/quality/structure', layout); panel.reload(); app.processEvents()
                 panel.tabs.setCurrentIndex(0); app.processEvents(); assert panel.structure.right.isEnabled()
                 panel.structure.right.click(); app.processEvents(); assert panel.tabs.currentIndex() == 8

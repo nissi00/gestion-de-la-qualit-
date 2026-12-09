@@ -21,7 +21,7 @@ CODE = re.compile(r'[A-Z0-9][A-Z0-9&_.]{0,31}\Z')
 MAX_ROWS = 5000
 MAX_NUMBER = 999999999
 FIELDS = ('doc_type', 'process_code', 'title', 'indice', 'effect_date', 'writer',
-          'verifier', 'approver', 'status', 'classification', 'location')
+          'verifier', 'approver', 'status', 'classification', 'location', 'review_months_override')
 LIMITS = {'title': 500, 'indice': 40, 'writer': 200, 'verifier': 200, 'approver': 200,
           'status': 80, 'classification': 80, 'location': 2000,
           'nature': 500, 'reason': 500, 'actor_name': 200, 'reference': 100}
@@ -346,14 +346,20 @@ class QualityStore:
 
     def _metadata(self, data, settings, old=None):
         data = _object(data)
-        values = {key: data.get(key, old[key] if old else ('En rédaction' if key == 'status' else ''))
+        values = {key: data.get(key, old[key] if old else
+                                 ('En rédaction' if key == 'status' else
+                                  None if key == 'review_months_override' else ''))
                   for key in FIELDS}
         values['doc_type'] = _code(values['doc_type'], 'doc_type')
         values['process_code'] = _code(values['process_code'], 'process_code')
         for key in FIELDS:
             if key in ('doc_type', 'process_code'):
                 continue
-            values[key] = _date(values[key]) if key == 'effect_date' else _string(values[key], key, key == 'title')
+            if key == 'review_months_override':
+                values[key] = (None if values[key] in ('', None)
+                               else _integer(values[key], key, 1, 1200))
+            else:
+                values[key] = _date(values[key]) if key == 'effect_date' else _string(values[key], key, key == 'title')
         values['status'] = normalize_status(values['status'])
         cat = settings['catalogs']
         if values['doc_type'] not in {r['code'] for r in cat['types']}:
@@ -383,7 +389,7 @@ class QualityStore:
         result['name'] = doc.get('title', '')
         result['display_name'] = document_name(doc)
         result['review_date'], result['review_alert'] = '', ''
-        if doc['status'] in ('En vigueur', 'En validation') and doc['effect_date']:
+        if doc['status'] in ('En vigueur', 'En vérification') and doc['effect_date']:
             original = date.fromisoformat(doc['effect_date'])
             months = doc.get('review_months_override')
             offset = original.year * 12 + original.month - 1 + (months if months is not None else settings['review_months'])
@@ -473,7 +479,7 @@ class QualityStore:
                     numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
                                         reference=_reference(kind['code'], process['code'], n)))
             return {'process': p, 'can_edit': not bool(p['archived']) and (pid is None or self.store.can_write(c,u,p)), 'can_manage': bool(manager),
-                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping','document_names','document_workflow','automatic_effect_date'], 'history': history, 'settings': settings, 'next_numbers': numbers,
+                    'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping','document_names','document_workflow','automatic_effect_date','document_review_period'], 'history': history, 'settings': settings, 'next_numbers': numbers,
                     'stats': {'total': len(docs), 'by_status': by_status,
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
                               'due_soon': sum(d['review_alert'] == '< 3 mois' for d in docs),
@@ -518,13 +524,13 @@ class QualityStore:
             self._render(values, settings)
             if old:
                 c.execute('''UPDATE quality_documents SET reference=?,number=?,doc_type=?,process_code=?,title=?,indice=?,
-                             effect_date=?,writer=?,verifier=?,approver=?,status=?,classification=?,location=?,version=version+1,updated_at=?
+                             effect_date=?,writer=?,verifier=?,approver=?,status=?,classification=?,location=?,review_months_override=?,version=version+1,updated_at=?
                              WHERE id=?''', (reference, n, *(values[k] for k in FIELDS), now, did))
             else:
                 try:
                     did = c.execute('''INSERT INTO quality_documents(pid,reference,number,doc_type,process_code,title,indice,
-                                      effect_date,writer,verifier,approver,status,classification,location,created_by,created_at,updated_at)
-                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                                      effect_date,writer,verifier,approver,status,classification,location,review_months_override,created_by,created_at,updated_at)
+                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                                     (pid, reference, n, *(values[k] for k in FIELDS), u['id'], now, now)).lastrowid
                 except sqlite3.IntegrityError:
                     raise Error('Cette référence est déjà utilisée dans l’entreprise.', 409)
@@ -584,8 +590,6 @@ class QualityStore:
             return {'ok': True, 'id': did, 'reference': old['reference'], 'version': doc['version'], 'document': doc}
 
     def _save_settings(self, c, pid, settings):
-        if pid is None and self._get_settings(c,None)['review_months'] != settings['review_months']:
-            c.execute('UPDATE quality_documents SET review_months_override=NULL WHERE review_months_override IS NOT NULL')
         values = json.dumps(settings, ensure_ascii=False), stamp()
         if not c.execute('UPDATE quality_settings SET data=?,updated_at=? WHERE pid IS ?', (*values,pid)).rowcount:
             c.execute('INSERT INTO quality_settings(pid,data,updated_at) VALUES(?,?,?)', (pid,*values))
@@ -683,8 +687,8 @@ class QualityStore:
                 continue
             try:
                 did = c.execute('''INSERT INTO quality_documents(pid,reference,number,doc_type,process_code,title,indice,
-                                  effect_date,writer,verifier,approver,status,classification,location,created_by,created_at,updated_at)
-                                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                                  effect_date,writer,verifier,approver,status,classification,location,review_months_override,created_by,created_at,updated_at)
+                                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                                 (pid, doc['reference'], doc['number'], *(doc[k] for k in FIELDS), u['id'], now, now)).lastrowid
             except sqlite3.IntegrityError:
                 raise Error('Une référence importée est déjà utilisée dans l’entreprise.', 409)

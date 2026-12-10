@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLineEdit, QComboBox, QCheckBox,
-                               QFileDialog, QMessageBox, QVBoxLayout, QHBoxLayout, QInputDialog)
+                               QFileDialog, QMessageBox, QVBoxLayout, QHBoxLayout, QInputDialog, QSpinBox)
 from core import Error
 from widgets import Form, label, button, table
 from quality_ui import QualityForm, coded_combo, combo, day, iso_date
@@ -72,6 +72,16 @@ class WorkflowForm(QualityForm):
         for caption,widget in [('Type *',self.doc_type),('Processus *',self.process_code),('Nom *',self.title),('Indice *',self.indice),
                                ('Format *',self.format),('Classification *',self.classification)]: self.form.addRow(caption,widget)
         if not self.automatic_effect_date:self.form.addRow("Date d’effet *",self.effect_date)
+        self.review_period = None
+        if 'document_review_period' in snapshot.get('features', []):
+            general_months = snapshot['settings'].get('review_months', 36)
+            self.review_period = QSpinBox()
+            self.review_period.setRange(0, 1200)
+            self.review_period.setSuffix(' mois')
+            self.review_period.setSpecialValueText(f'Générale ({general_months} mois)')
+            self.review_period.setValue(current.get('review_months_override') or 0)
+            self.form.addRow('Périodicité de revue', self.review_period)
+
         self.role_fields={}
         captions={'writer':'Rédacteur','verifier':'Vérificateur','approver':'Approbateur'}
         for role,due in zip(ROLES,('writing_due','review_due','approval_due')):
@@ -149,6 +159,8 @@ class WorkflowForm(QualityForm):
                     doc_type=self.doc_type.currentData(),process_code=self.process_code.currentData(),title=self.title.text().strip(),
                     indice=self.indice.text().strip(),format=self.format.currentData(),
                     classification=self.classification.currentText(),folder=portable_folder(self.folder.text()),notify=self.notify.isChecked(),comment=self.comment.text())
+        if self.review_period is not None:
+            result['review_months_override'] = self.review_period.value() or None        
         if not self.automatic_effect_date:result['effect_date']=iso_date(self.effect_date.text())
         for role,(person,function,deadline,due) in self.role_fields.items():
             result[role+'_id']=person.currentData(); result[role+'_function']=function.text().strip(); result[due]=iso_date(deadline.text())

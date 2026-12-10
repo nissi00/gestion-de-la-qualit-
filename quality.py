@@ -389,7 +389,7 @@ class QualityStore:
         result['name'] = doc.get('title', '')
         result['display_name'] = document_name(doc)
         result['review_date'], result['review_alert'] = '', ''
-        if doc['status'] in ('En vigueur', 'En vérification') and doc['effect_date']:
+        if doc['status'] == 'En vigueur' and doc['effect_date']:
             original = date.fromisoformat(doc['effect_date'])
             months = doc.get('review_months_override')
             offset = original.year * 12 + original.month - 1 + (months if months is not None else settings['review_months'])

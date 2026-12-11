@@ -340,10 +340,18 @@ class WorkflowTests(unittest.TestCase):
                     self.assertNotIn(b'{{',xml);self.assertIn(meta['reference'].encode(),xml);self.assertTrue(any(n.startswith('word/media/') for n in z.namelist()))
                     self.assertNotIn(b'PR-XXX-XXX',xml);self.assertNotIn(b'IT-XXX-XXX',xml);self.assertNotIn(b'REG-XXX-XXX',xml)
                 else:
-                    self.assertFalse(any('externalLink' in n for n in z.namelist()));self.assertNotIn(b'[1]',z.read('xl/worksheets/sheet3.xml'))
-                    root=ET.fromstring(z.read('xl/workbook.xml'));self.assertEqual(len(root.findall('{'+S+'}sheets/{'+S+'}sheet')),3)
-                    sheet=ET.fromstring(z.read('xl/worksheets/sheet3.xml'));cells={c.get('r'):c for c in sheet.iter('{'+S+'}c')}
-                    self.assertEqual(len(cells['A12']),0);self.assertTrue(cells['F12'].find('{'+S+'}f') is not None)
+                    self.assertFalse(any('externalLink' in n for n in z.namelist()))
+                    workbook = ET.fromstring(z.read('xl/workbook.xml'))
+                    sheets = workbook.findall('{'+S+'}sheets/{'+S+'}sheet')
+                    if kind == 'REG':
+                        self.assertEqual([sheet.get('name') for sheet in sheets], ['Page de Garde', 'Feuil1'])
+                    else:
+                        self.assertEqual(len(sheets), 3)
+                        raw = z.read('xl/worksheets/sheet3.xml')
+                        self.assertNotIn(b'[1]', raw)
+                        cells = {c.get('r'): c for c in ET.fromstring(raw).iter('{'+S+'}c')}
+                        self.assertEqual(len(cells['A12']), 0)
+                        self.assertIsNotNone(cells['F12'].find('{'+S+'}f'))
                     cover=ET.fromstring(z.read('xl/worksheets/sheet1.xml'));fields={c.get('r'):''.join(c.itertext()) for c in cover.iter('{'+S+'}c')}
                     self.assertEqual(fields['B3'],meta['title']);self.assertEqual(fields['I3'],meta['reference']);self.assertEqual(fields['B12'],meta['writer'])
     def test_metadata_changes_and_revision_preserve_written_body_and_old_file(self):

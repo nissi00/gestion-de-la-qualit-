@@ -54,6 +54,7 @@ class LinkUITests(LinkFixture):
         self.modal(w.associate_documents,associate)
         self.assertEqual(w.gantt.get_state(),before)
         w.quality_registry();registry=w.quality_panel;registry.select_document(doc['id'])
+        verifier = registry.snapshot['directory_people'][0]
         def edit(form):
             self.assertIsInstance(form,DocumentForm)
             form.indice.setText('A');self.assertFalse(hasattr(form,'effect_date'))
@@ -62,10 +63,13 @@ class LinkUITests(LinkFixture):
             self.assertEqual(checked_ids(form.task_links),[2])
             for i in range(form.task_links.count()):
                 if form.task_links.item(i).data(Qt.UserRole)==3:form.task_links.item(i).setCheckState(Qt.Checked)
-            form.verifier.setCurrentText('Vérificateur corrigé');form.save()
+            form.verifier.setCurrentIndex(form.verifier.findData(verifier['id']))
+            self.assertEqual(form.verifier.currentData(), verifier['id'])
+            form.save()
         self.modal(registry.edit_button.click,edit)
         self.assertIs(w.quality_panel,registry)
-        self.assertEqual(registry.selected_document()['verifier'],'Vérificateur corrigé')
+        self.assertEqual(registry.selected_document()['verifier'], verifier['name'])
+        self.assertEqual(registry.selected_document()['verifier_user_id'], verifier['id'])
         w.go_back();self.app.processEvents()
         self.assertEqual(w.gantt.get_state(),before)
         self.assertEqual(next(d for d in w.detail['registry_documents'] if d['id']==doc['id'])['task_ids'],[2,3])

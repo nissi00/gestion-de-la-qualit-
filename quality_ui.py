@@ -78,6 +78,26 @@ def register_people(snapshot):
     if 'directory_people' in snapshot:
         return [person['name'] for person in snapshot['directory_people']]
     return snapshot['settings']['catalogs'].get('people', [])
+def person_combo(snapshot, document, role):
+    name = document.get(role) or ''
+    people = snapshot.get('directory_people')
+    if people is None:
+        return combo(register_people(snapshot), name)
+
+    field = QComboBox()
+    field.addItem('', None)
+    for person in people:
+        field.addItem(person['name'], person['id'])
+
+    saved_id = document.get(f'{role}_user_id')
+    index = field.findData(saved_id) if saved_id is not None else -1
+    if index < 0 and (name or saved_id is not None):
+        # Conserver la valeur existante, même sans compte actif associé.
+        field.addItem(name, saved_id)
+        index = field.count() - 1
+
+    field.setCurrentIndex(max(0, index))
+    return field
 def coded_combo(values, selected=''):
     result = QComboBox()
     result.addItem('Choisir…', '')
@@ -271,10 +291,9 @@ class DocumentForm(QualityForm):
         if not self.automatic_effect_date:
             self.effect_date = QLineEdit(day(current.get('effect_date', '')))
             self.effect_date.setPlaceholderText('jj/mm/aaaa')
-        people = register_people(owner.snapshot)
-        self.writer = combo(people, current.get('writer', ''))
-        self.verifier = combo(people, current.get('verifier', ''))
-        self.approver = combo(people, current.get('approver', ''))
+        self.writer = person_combo(owner.snapshot, current, 'writer')
+        self.verifier = person_combo(owner.snapshot, current, 'verifier')
+        self.approver = person_combo(owner.snapshot, current, 'approver')
         self.status = combo(catalogs.get('statuses', STATUSES), current.get('status', ''))
         self.review_period = None
         if 'document_review_period' in owner.snapshot.get('features', []):
@@ -392,9 +411,11 @@ class DocumentForm(QualityForm):
         except Error as error:
             self.report_error(error)
             return
+        if 'directory_people' in self.owner.snapshot:
+            payload['writer_user_id'] = self.writer.currentData()
+            payload['verifier_user_id'] = self.verifier.currentData()
+            payload['approver_user_id'] = self.approver.currentData()
         self.post(suffix, payload)
-
-
 class RevisionForm(QualityForm):
     def __init__(self, owner, document):
         self.document = document
@@ -417,10 +438,9 @@ class RevisionForm(QualityForm):
         self.nature = QTextEdit()
         self.nature.setMaximumHeight(100)
         self.reason = combo(catalogs.get('reasons', []))
-        people = register_people(owner.snapshot)
-        self.writer = combo(people, document.get('writer', ''))
-        self.verifier = combo(people, document.get('verifier', ''))
-        self.approver = combo(people, document.get('approver', ''))
+        self.writer = person_combo(owner.snapshot, document, 'writer')
+        self.verifier = person_combo(owner.snapshot, document, 'verifier')
+        self.approver = person_combo(owner.snapshot, document, 'approver')
         for caption, field in [
             ('Nouvel indice *', self.indice),
             ('Nouveau statut *', self.status), ('Nature de la modification *', self.nature),
@@ -456,6 +476,10 @@ class RevisionForm(QualityForm):
             except ValueError:
                 self.error.setText('Saisissez une date d’effet valide (jj/mm/aaaa).')
                 return
+        if 'directory_people' in self.owner.snapshot:
+            payload['writer_user_id'] = self.writer.currentData()
+            payload['verifier_user_id'] = self.verifier.currentData()
+            payload['approver_user_id'] = self.approver.currentData()        
         self.post('/documents/' + str(self.document['id']) + '/revisions', payload)
 
 

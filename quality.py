@@ -218,6 +218,15 @@ class QualityStore:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN verifier TEXT NOT NULL DEFAULT ''")
             if 'review_months_override' not in {row['name'] for row in c.execute('PRAGMA table_info(quality_documents)')}:
                 c.execute('ALTER TABLE quality_documents ADD COLUMN review_months_override INTEGER')
+            document_columns = {
+                row['name'] for row in c.execute('PRAGMA table_info(quality_documents)')
+            }
+            for column in ('writer_user_id', 'verifier_user_id', 'approver_user_id'):
+                if column not in document_columns:
+                    c.execute(
+                        f'ALTER TABLE quality_documents '
+                        f'ADD COLUMN {column} INTEGER REFERENCES users(id)'
+                    )
             migrate_statuses(c, stamp())
 
     def _access(self, c, token, pid, write=False, manage=False):
@@ -454,9 +463,17 @@ class QualityStore:
             settings = self._get_settings(c, pid)
             docs = [self._render(dict(row), settings) for row in c.execute(
                 'SELECT * FROM quality_documents WHERE (? IS NULL OR pid=?) ORDER BY reference,id', (pid, pid))]
+            names_by_id = dict(c.execute('SELECT id, name FROM users'))
+
             for doc in docs:
                 doc['task_ids'] = self._task_ids(c, doc['id'])
                 doc['workflow'] = self.store.workflow.load(c, doc['id'])
+
+                if not doc['workflow']:
+                    for role in ('writer', 'verifier', 'approver'):
+                        user_id = doc.get(f'{role}_user_id')
+                        if user_id in names_by_id:
+                            doc[role] = names_by_id[user_id]
             tasks = [dict(row) for row in c.execute(
                 'SELECT id,pid,title,assignee,archived,version FROM tasks WHERE (? IS NULL OR pid=?) ORDER BY start,id', (pid, pid))]
             for task in tasks:
@@ -491,7 +508,35 @@ class QualityStore:
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),
                               'due_soon': sum(d['review_alert'] == '< 3 mois' for d in docs),
                               'in_force': by_status.get('En vigueur', 0), 'obsolete': by_status.get('Obsolète', 0)}}
+    @staticmethod
+    def _document_people(c, data, old):
+        previous = old or {}
+        links = []
 
+        for role in ('writer', 'verifier', 'approver'):
+            key = role + '_user_id'
+            old_id = previous.get(key)
+            old_name = previous.get(role, '')
+
+            if key not in data:
+                # Un ancien client peut transmettre uniquement le nom.
+                uid = old_id if data.get(role, old_name) == old_name else None
+            else:
+                uid = data[key]
+
+            if uid is not None:
+                if type(uid) is not int:
+                    raise Error('Identifiant de compte incorrect.')
+                account = c.execute(
+                    'SELECT name, active FROM users WHERE id=?', (uid,)
+                ).fetchone()
+                if account is None or (not account['active'] and uid != old_id):
+                    raise Error('Le compte sélectionné est introuvable ou inactif.')
+                data[role] = account['name']
+
+            links.append(uid)
+
+        return tuple(links)
     def save_document(self, token, pid, data, did=None):
         with self.store.connect() as c:
             c.execute('BEGIN IMMEDIATE')
@@ -504,6 +549,9 @@ class QualityStore:
                 raise Error('Utilisez la fiche du circuit documentaire pour mettre à jour aussi le fichier partagé.',409)
             if old:
                 self._version(data, old)
+
+            people_links = self._document_people(c, data, old)
+
             if data.get('complete_document') is True:
                 missing = [caption for key, caption in DOCUMENT_REQUIRED.items()
                            if not str(data.get(key, (old or {}).get(key, '')) or '').strip()]
@@ -541,7 +589,14 @@ class QualityStore:
                                     (pid, reference, n, *(values[k] for k in FIELDS), u['id'], now, now)).lastrowid
                 except sqlite3.IntegrityError:
                     raise Error('Cette référence est déjà utilisée dans l’entreprise.', 409)
+            c.execute(
+                'UPDATE quality_documents '
+                'SET writer_user_id=?, verifier_user_id=?, approver_user_id=? '
+                'WHERE id=?',
+                (*people_links, did)
+            )
             self._reserve(c, pid, reference, did)
+
             if 'task_ids' in data:
                 self._replace_tasks(c, u, pid, did, data['task_ids'])
             if changed_pair:
@@ -570,7 +625,9 @@ class QualityStore:
                 raise Error('Utilisez Nouvelle révision du circuit documentaire pour créer le fichier au nouvel indice.',409)
             self._version(data, old)
             settings = self._get_settings(c, pid)
+            people_links = self._document_people(c, data, old)
             required = ('indice', 'status', 'nature', 'reason', 'writer', 'approver')
+           
             revision = {key: _string(data.get(key), key, True) for key in required}
             revision['status'] = normalize_status(revision['status'])
             revision['effect_date'] = effective_date(revision['status'])
@@ -590,6 +647,12 @@ class QualityStore:
             c.execute('''UPDATE quality_documents SET indice=?,effect_date=?,status=?,writer=?,verifier=?,approver=?,
                          version=version+1,updated_at=? WHERE id=?''',
                       (*(revision[k] for k in ('indice', 'effect_date', 'status', 'writer', 'verifier', 'approver')), stamp(), did))
+            c.execute(
+                'UPDATE quality_documents '
+                'SET writer_user_id=?, verifier_user_id=?, approver_user_id=? '
+                'WHERE id=?',
+                (*people_links, did)
+            )
             self._history(c, pid, did, {**revision, 'reference': old['reference']}, u['id'], u['name'], old)
             self.store.audit(c, u['id'], pid, 'Déclaration de révision documentaire ' + old['reference'] + ' — indice ' + revision['indice'])
             doc = self._render(self._document(c, pid, did), settings)

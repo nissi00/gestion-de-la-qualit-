@@ -45,7 +45,11 @@ def run_check(destination):
                 form.doc_type.setCurrentIndex(form.doc_type.findData('REG'))
                 form.process_code.setCurrentIndex(form.process_code.findData('STR'))
                 form.title.setText('loi de france');form.indice.setText('A')
-                form.writer.setCurrentText('Rédacteur');form.verifier.setCurrentText('Vérificateur');form.approver.setCurrentText('Approbateur')
+                directory = panel.snapshot['directory_people']
+                assert len(directory) >= 3, 'Trois comptes de démonstration sont nécessaires.'
+                for field, person in zip((form.writer, form.verifier, form.approver), directory):
+                    field.setCurrentIndex(field.findData(person['id']))
+                    assert field.currentData() == person['id']
                 form.status.setCurrentText('En rédaction');form.classification.setCurrentText('Interne')
                 form.location.setText(r'\\serveur\qualite\document-fictif.docx');form.save()
                 assert form.result()==QDialog.Accepted,form.error.text()

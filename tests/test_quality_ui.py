@@ -514,9 +514,9 @@ class QualityServerUITests(unittest.TestCase):
             form.indice.setText('A')
             self.assertFalse(hasattr(form,'effect_date'))
             form.status.setCurrentText('En rédaction')
-            form.writer.setEditText('Rédacteur fictif')
-            form.verifier.setEditText('Vérificateur fictif')
-            form.approver.setEditText('Approbateur fictif')
+            for field in (form.writer, form.verifier, form.approver):
+                field.setCurrentIndex(1)
+                self.assertIsNotNone(field.currentData())
             form.classification.setCurrentText('Interne')
             form.location.setText(r'\\serveur\qualite\procedure.docx')
             form.save()

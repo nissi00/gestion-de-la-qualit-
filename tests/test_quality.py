@@ -304,18 +304,18 @@ class QualityTests(unittest.TestCase):
             for delta, alert in [(-1, 'En retard'), (0, '< 3 mois'), (90, '< 3 mois'), (91, 'OK')]:
                 target = FixedDate.today() + timedelta(days=delta)
                 effect = target.replace(year=target.year - 1).isoformat()
-                doc = self.create(status='En validation')
+                doc = self.create(status='En vigueur')
                 # Simule une date historique conservée lors d'un import.
                 with self.s.connect() as c:c.execute('UPDATE quality_documents SET effect_date=? WHERE id=?',(effect,doc['id']))
                 doc = self.q._render(dict(doc,effect_date=effect),settings)
                 self.assertEqual(doc['review_alert'], alert)
-            for status in ('En rédaction', 'En approbation', 'Obsolète'):
+            for status in ('En rédaction', 'En vérification', 'En approbation', 'Obsolète'):
                 doc = self.create(effect_date='2020-01-01', status=status)
                 self.assertEqual((doc['review_date'], doc['review_alert']), ('', ''))
             stats = self.q.snapshot(self.member, 1)['stats']
             self.assertEqual(stats['overdue'], 1)
             self.assertEqual(stats['due_soon'], 2)
-            self.assertEqual(stats['total'], 7)
+            self.assertEqual(stats['total'], 8)
 
     def test_settings_strict_shape_and_prevent_used_classification_removal(self):
         self.create(classification='Interne')

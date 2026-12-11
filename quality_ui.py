@@ -74,6 +74,30 @@ def combo(values, value='', empty=True, editable=False):
     return result
 
 
+def register_people(snapshot):
+    if 'directory_people' in snapshot:
+        return [person['name'] for person in snapshot['directory_people']]
+    return snapshot['settings']['catalogs'].get('people', [])
+def person_combo(snapshot, document, role):
+    name = document.get(role) or ''
+    people = snapshot.get('directory_people')
+    if people is None:
+        return combo(register_people(snapshot), name)
+
+    field = QComboBox()
+    field.addItem('', None)
+    for person in people:
+        field.addItem(person['name'], person['id'])
+
+    saved_id = document.get(f'{role}_user_id')
+    index = field.findData(saved_id) if saved_id is not None else -1
+    if index < 0 and (name or saved_id is not None):
+        # Conserver la valeur existante, même sans compte actif associé.
+        field.addItem(name, saved_id)
+        index = field.count() - 1
+
+    field.setCurrentIndex(max(0, index))
+    return field
 def coded_combo(values, selected=''):
     result = QComboBox()
     result.addItem('Choisir…', '')
@@ -267,10 +291,9 @@ class DocumentForm(QualityForm):
         if not self.automatic_effect_date:
             self.effect_date = QLineEdit(day(current.get('effect_date', '')))
             self.effect_date.setPlaceholderText('jj/mm/aaaa')
-        people = catalogs.get('people', [])
-        self.writer = combo(people, current.get('writer', ''), editable=True)
-        self.verifier = combo(people, current.get('verifier', ''), editable=True)
-        self.approver = combo(people, current.get('approver', ''), editable=True)
+        self.writer = person_combo(owner.snapshot, current, 'writer')
+        self.verifier = person_combo(owner.snapshot, current, 'verifier')
+        self.approver = person_combo(owner.snapshot, current, 'approver')
         self.status = combo(catalogs.get('statuses', STATUSES), current.get('status', ''))
         self.review_period = None
         if 'document_review_period' in owner.snapshot.get('features', []):
@@ -388,9 +411,11 @@ class DocumentForm(QualityForm):
         except Error as error:
             self.report_error(error)
             return
+        if 'directory_people' in self.owner.snapshot:
+            payload['writer_user_id'] = self.writer.currentData()
+            payload['verifier_user_id'] = self.verifier.currentData()
+            payload['approver_user_id'] = self.approver.currentData()
         self.post(suffix, payload)
-
-
 class RevisionForm(QualityForm):
     def __init__(self, owner, document):
         self.document = document
@@ -413,9 +438,9 @@ class RevisionForm(QualityForm):
         self.nature = QTextEdit()
         self.nature.setMaximumHeight(100)
         self.reason = combo(catalogs.get('reasons', []))
-        self.writer = combo(catalogs.get('people', []), document.get('writer', ''), editable=True)
-        self.verifier = combo(catalogs.get('people', []), document.get('verifier', ''), editable=True)
-        self.approver = combo(catalogs.get('people', []), document.get('approver', ''), editable=True)
+        self.writer = person_combo(owner.snapshot, document, 'writer')
+        self.verifier = person_combo(owner.snapshot, document, 'verifier')
+        self.approver = person_combo(owner.snapshot, document, 'approver')
         for caption, field in [
             ('Nouvel indice *', self.indice),
             ('Nouveau statut *', self.status), ('Nature de la modification *', self.nature),
@@ -451,6 +476,10 @@ class RevisionForm(QualityForm):
             except ValueError:
                 self.error.setText('Saisissez une date d’effet valide (jj/mm/aaaa).')
                 return
+        if 'directory_people' in self.owner.snapshot:
+            payload['writer_user_id'] = self.writer.currentData()
+            payload['verifier_user_id'] = self.verifier.currentData()
+            payload['approver_user_id'] = self.approver.currentData()        
         self.post('/documents/' + str(self.document['id']) + '/revisions', payload)
 
 
@@ -475,6 +504,20 @@ class SettingsForm(QualityForm):
         for key, title, coded in definitions:
             page = QWidget()
             layout = QVBoxLayout(page)
+            if key == 'people' and 'directory_people' in owner.snapshot:
+                rows = [
+                    [person['name'], person.get('job_title') or '']
+                    for person in owner.snapshot['directory_people']
+                ]
+                widget = table(['Nom', 'Fonction'], rows)
+                widget.setEditTriggers(QAbstractItemView.NoEditTriggers)
+                layout.addWidget(widget)
+                layout.addWidget(label(
+                    'Les noms et les fonctions se modifient dans Administration → Comptes.',
+                    'subtitle', True
+                ))
+                self.catalog_tabs.addTab(page, title)
+                continue            
             values = catalogs.get(key, STATUSES if key == 'statuses' else [])
             rows = [[row.get('code', ''), row.get('label', '')] for row in values] if coded else [[row] for row in values]
             widget = table(['Code', 'Libellé'] if coded else ['Valeur'], rows)
@@ -523,7 +566,7 @@ class SettingsForm(QualityForm):
         if not self.owner.can_manage:
             self.error.setText('La modification des réglages est réservée à l’administrateur ou au coordinateur actif.')
             return
-        catalogs = {}
+        catalogs = dict(self.owner.snapshot['settings']['catalogs'])
         for key, widget in self.catalog_tables.items():
             values = []
             seen = set()
@@ -911,6 +954,15 @@ class QualityPanel(QWidget):
         for key, title in [('processes', 'Processus'), ('types', 'Types'), ('statuses', 'Statuts'),
                            ('classifications', 'Classifications'), ('reasons', 'Motifs'), ('people', 'Personnes')]:
             self.inputs_layout.addWidget(label(title, 'eyebrow'))
+            if key == 'people' and 'directory_people' in self.snapshot:
+                rows = [
+                    [person['name'], person.get('job_title') or '']
+                    for person in self.snapshot['directory_people']
+                ]
+                widget = table(['Nom', 'Fonction'], rows)
+                widget.setMinimumHeight(160)
+                self.inputs_layout.addWidget(widget)
+                continue
             coded = key in ('processes', 'types')
             rows = [[r.get('code', ''), r.get('label', '')] for r in catalogs.get(key, [])] if coded else [[v] for v in catalogs.get(key, [])]
             widget = table(['Code', 'Libellé'] if coded else ['Valeur'], rows)

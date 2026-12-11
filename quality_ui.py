@@ -480,6 +480,20 @@ class SettingsForm(QualityForm):
         for key, title, coded in definitions:
             page = QWidget()
             layout = QVBoxLayout(page)
+            if key == 'people' and 'directory_people' in owner.snapshot:
+                rows = [
+                    [person['name'], person.get('job_title') or '']
+                    for person in owner.snapshot['directory_people']
+                ]
+                widget = table(['Nom', 'Fonction'], rows)
+                widget.setEditTriggers(QAbstractItemView.NoEditTriggers)
+                layout.addWidget(widget)
+                layout.addWidget(label(
+                    'Les noms et les fonctions se modifient dans Administration → Comptes.',
+                    'subtitle', True
+                ))
+                self.catalog_tabs.addTab(page, title)
+                continue            
             values = catalogs.get(key, STATUSES if key == 'statuses' else [])
             rows = [[row.get('code', ''), row.get('label', '')] for row in values] if coded else [[row] for row in values]
             widget = table(['Code', 'Libellé'] if coded else ['Valeur'], rows)
@@ -528,7 +542,7 @@ class SettingsForm(QualityForm):
         if not self.owner.can_manage:
             self.error.setText('La modification des réglages est réservée à l’administrateur ou au coordinateur actif.')
             return
-        catalogs = {}
+        catalogs = dict(self.owner.snapshot['settings']['catalogs'])
         for key, widget in self.catalog_tables.items():
             values = []
             seen = set()
@@ -916,6 +930,15 @@ class QualityPanel(QWidget):
         for key, title in [('processes', 'Processus'), ('types', 'Types'), ('statuses', 'Statuts'),
                            ('classifications', 'Classifications'), ('reasons', 'Motifs'), ('people', 'Personnes')]:
             self.inputs_layout.addWidget(label(title, 'eyebrow'))
+            if key == 'people' and 'directory_people' in self.snapshot:
+                rows = [
+                    [person['name'], person.get('job_title') or '']
+                    for person in self.snapshot['directory_people']
+                ]
+                widget = table(['Nom', 'Fonction'], rows)
+                widget.setMinimumHeight(160)
+                self.inputs_layout.addWidget(widget)
+                continue
             coded = key in ('processes', 'types')
             rows = [[r.get('code', ''), r.get('label', '')] for r in catalogs.get(key, [])] if coded else [[v] for v in catalogs.get(key, [])]
             widget = table(['Code', 'Libellé'] if coded else ['Valeur'], rows)

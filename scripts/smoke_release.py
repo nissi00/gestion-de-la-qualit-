@@ -17,10 +17,10 @@ def run_checked(command, result):
     env = os.environ.copy()
     env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
     process = subprocess.run([str(v) for v in command], timeout=100, env=env, capture_output=True)
-    if process.returncode or not result.is_file():
+    if not result.is_file():
         raise RuntimeError(f'Échec du contrôle exécutable ({process.returncode}) : {command[0]}')
     data = json.loads(result.read_text(encoding='utf-8'))
-    if not data.get('ok'):
+    if process.returncode or not data.get('ok'):
         raise RuntimeError(str(data))
     return data
 

@@ -226,7 +226,8 @@ def generate(meta, existing=None):
         raise ValueError('Format incompatible avec ce type documentaire.')
     if existing is None:
         root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-        existing = (root / 'document_templates' / (TEMPLATES[meta['doc_type']] + '.' + fmt)).read_bytes()
+        template = 'registre' if (meta['doc_type'], fmt) == ('REG', 'xlsx') else TEMPLATES[meta['doc_type']]
+        existing = (root / 'document_templates' / (template + '.' + fmt)).read_bytes()
         initial = True
     else: initial = False
     return _word(existing, meta) if fmt == 'docx' else _xlsx(existing, meta, initial)

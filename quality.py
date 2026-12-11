@@ -478,7 +478,14 @@ class QualityStore:
                     n = self._next(c, kind['code'], process['code'])
                     numbers.append(dict(doc_type=kind['code'], process_code=process['code'], number=n,
                                         reference=_reference(kind['code'], process['code'], n)))
-            return {'process': p, 'can_edit': not bool(p['archived']) and (pid is None or self.store.can_write(c,u,p)), 'can_manage': bool(manager),
+            directory_people = [
+                dict(row)
+                for row in c.execute(
+                    "SELECT id, name, job_title FROM users "
+                    "WHERE active = 1 ORDER BY name"
+                )
+            ]                    
+            return {'process': p, 'can_edit': not bool(p['archived']) and (pid is None or self.store.can_write(c,u,p)), 'can_manage': bool(manager),'directory_people': directory_people,
                     'documents': docs, 'tasks': tasks, 'features': ['registry_task_links','document_verifier','register_structure','register_mapping','document_names','document_workflow','automatic_effect_date','document_review_period'], 'history': history, 'settings': settings, 'next_numbers': numbers,
                     'stats': {'total': len(docs), 'by_status': by_status,
                               'overdue': sum(d['review_alert'] == 'En retard' for d in docs),

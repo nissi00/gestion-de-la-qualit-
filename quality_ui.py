@@ -74,6 +74,10 @@ def combo(values, value='', empty=True, editable=False):
     return result
 
 
+def register_people(snapshot):
+    if 'directory_people' in snapshot:
+        return [person['name'] for person in snapshot['directory_people']]
+    return snapshot['settings']['catalogs'].get('people', [])
 def coded_combo(values, selected=''):
     result = QComboBox()
     result.addItem('Choisir…', '')
@@ -267,10 +271,10 @@ class DocumentForm(QualityForm):
         if not self.automatic_effect_date:
             self.effect_date = QLineEdit(day(current.get('effect_date', '')))
             self.effect_date.setPlaceholderText('jj/mm/aaaa')
-        people = catalogs.get('people', [])
-        self.writer = combo(people, current.get('writer', ''), editable=True)
-        self.verifier = combo(people, current.get('verifier', ''), editable=True)
-        self.approver = combo(people, current.get('approver', ''), editable=True)
+        people = register_people(owner.snapshot)
+        self.writer = combo(people, current.get('writer', ''))
+        self.verifier = combo(people, current.get('verifier', ''))
+        self.approver = combo(people, current.get('approver', ''))
         self.status = combo(catalogs.get('statuses', STATUSES), current.get('status', ''))
         self.review_period = None
         if 'document_review_period' in owner.snapshot.get('features', []):
@@ -413,9 +417,10 @@ class RevisionForm(QualityForm):
         self.nature = QTextEdit()
         self.nature.setMaximumHeight(100)
         self.reason = combo(catalogs.get('reasons', []))
-        self.writer = combo(catalogs.get('people', []), document.get('writer', ''), editable=True)
-        self.verifier = combo(catalogs.get('people', []), document.get('verifier', ''), editable=True)
-        self.approver = combo(catalogs.get('people', []), document.get('approver', ''), editable=True)
+        people = register_people(owner.snapshot)
+        self.writer = combo(people, document.get('writer', ''))
+        self.verifier = combo(people, document.get('verifier', ''))
+        self.approver = combo(people, document.get('approver', ''))
         for caption, field in [
             ('Nouvel indice *', self.indice),
             ('Nouveau statut *', self.status), ('Nature de la modification *', self.nature),

@@ -51,19 +51,23 @@ try {
 '''
 
 
+def run_office(script, location, mode, runner=None):
+    encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+    result = (runner or subprocess.run)(
+        ['powershell.exe', '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
+        input=json.dumps(dict(location=location,mode=mode),ensure_ascii=False).encode('utf-8'),
+        capture_output=True,timeout=45,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    output = json.loads(result.stdout.decode('utf-8-sig').strip())
+    if result.returncode or not isinstance(output, dict) or output.get('ok') is not True:
+        raise ValueError('Ouverture refusée')
+
+
 def open_word(location, mode, runner=None):
     if mode not in ('read', 'edit', 'comments'):
         raise Error('Mode d’ouverture Word invalide.')
     if runner is None and os.name != 'nt':
         raise Error('L’ouverture contrôlée nécessite Windows et Microsoft Word installé.')
-    encoded = base64.b64encode(SCRIPT.encode('utf-16-le')).decode('ascii')
     try:
-        result = (runner or subprocess.run)(
-            ['powershell.exe', '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
-            input=json.dumps(dict(location=location,mode=mode),ensure_ascii=False).encode('utf-8'),
-            capture_output=True,timeout=45,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-        output = json.loads(result.stdout.decode('utf-8-sig').strip())
-        if result.returncode or output.get('ok') is not True:
-            raise ValueError('Ouverture refusée')
+        run_office(SCRIPT, location, mode, runner)
     except (OSError,ValueError,subprocess.TimeoutExpired):
         raise Error('Impossible d’ouvrir Word dans le mode prévu. Fermez ce document dans Word, puis rouvrez-le depuis le circuit. Vérifiez aussi que Microsoft Word est installé et que le partage est accessible.') from None

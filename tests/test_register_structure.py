@@ -110,6 +110,27 @@ class RegisterTests(unittest.TestCase):
         self.assertFalse(self.r.snapshot('3', 1)['can_edit'])
         self.error(409, lambda: self.write(sheet, {cid: 'Interdit'}))
 
+    def test_confirmed_free_sheet_deletion_removes_rows_and_respects_links(self):
+        sheet = self.add_sheet()
+        column = sheet['columns'][0]['id']
+        row = self.write(sheet, {column: 'Donnée à supprimer'})
+        linked = free_sheet('Utilise la liste')
+        linked['columns'][0].update(type='choice', source={'sheet':sheet['id'], 'column':column, 'rows':[row['id']]})
+        layout = self.layout()
+        layout['sheets'].append(linked)
+        self.r.save_layout(self.token, 1, layout)
+        version = {'version': self.layout()['version']}
+        self.error(403, lambda: self.r.delete_sheet('3', 1, sheet['id'], version))
+        self.error(403, lambda: self.r.delete_sheet('1', 1, 'native-master', version))
+        self.error(409, lambda: self.r.delete_sheet('1', 1, sheet['id'], version))
+        self.r.delete_sheet('1', 1, linked['id'], version)
+        self.error(409, lambda: self.r.delete_sheet('1', 1, sheet['id'], version))
+        self.r.delete_sheet('1', 1, sheet['id'], {'version': self.layout()['version']})
+        snapshot = self.r.snapshot('1', 1)
+        self.assertNotIn(sheet['id'], {value['id'] for value in snapshot['layout']['sheets']})
+        self.assertEqual(snapshot['rows'], [])
+        self.assertFalse(any('Donnée à supprimer' in str(value) for value in snapshot['changes']))
+
     def test_import_is_additive_atomic_and_preserves_document_links(self):
         before_files = {p.name for p in self.store.docs.iterdir()}
         doc = self.store.quality.save_document(self.token, 1, dict(doc_type='PR', process_code='SMQ', title='Document existant'))

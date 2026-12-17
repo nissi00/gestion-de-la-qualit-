@@ -13,6 +13,7 @@ from document_generation import FORMATS, digest
 from document_files import DocumentFiles,FileConflict,ContentChanged
 from shared_files import portable_folder
 from word_review import SCHEME
+from excel_review import SCHEME as EXCEL_SCHEME
 
 
 def open_file(location, parent=None):
@@ -24,11 +25,17 @@ def open_document(api, did, parent=None):
     """Recharge le circuit avant toute ouverture ; aucun mode éditable de secours."""
     current = api.request(f'/quality/documents/{did}/workflow')
     wf = current['workflow']; changed = False
-    if wf['format'] != 'docx' or current.get('word_comments') != SCHEME:
+    word = wf['format'] == 'docx' and current.get('word_comments') == SCHEME
+    excel = wf['format'] == 'xlsx' and current.get('excel_comments') == EXCEL_SCHEME
+    if not (word or excel):
         open_file(current['document']['location'],parent)
         return False
     active = current['can_act']
-    if active and wf['stage'] in ('review','approval') and wf.get('content_scheme') != SCHEME:
+    if excel and active and wf['stage'] == 'writing':
+        open_file(current['document']['location'],parent)
+        return False
+    expected = SCHEME if word else EXCEL_SCHEME
+    if active and wf['stage'] in ('review','approval') and wf.get('content_scheme') != expected:
         doc = current['document']
         operation = api.request('/quality/workflow/prepare',dict(kind='protect',word_comments=SCHEME,
             request_key=str(uuid.uuid4()),document_id=did,version=doc['version'],workflow_version=wf['version']))
@@ -36,8 +43,14 @@ def open_document(api, did, parent=None):
         current = api.request(f'/quality/documents/{did}/workflow'); wf = current['workflow']
         active = current['can_act']; changed = True
     mode = ('edit' if wf['stage']=='writing' else 'comments') if active else 'read'
-    from word_open import open_word
-    open_word(current['document']['location'],mode)
+    if word:
+        from word_open import open_word
+        open_word(current['document']['location'],mode)
+    elif mode == 'edit':
+        open_file(current['document']['location'], parent)
+    else:
+        from excel_open import open_excel
+        open_excel(current['document']['location'],mode)
     return changed
 
 
@@ -248,11 +261,23 @@ class WorkflowDialog(QDialog):
             people.append(details)
         self.layout.addWidget(label('\n'.join(people), 'subtitle', True))
         self.layout.addWidget(label('Rédigé : '+(day(wf['written_date']) or '—')+' · Vérifié : '+(day(wf['verified_date']) or '—')+' · Approuvé : '+(day(wf['approved_date']) or '—'),'subtitle',True))
-        comments = wf['format']=='docx' and self.data.get('word_comments')==SCHEME
-        caption = ('Ouvrir Word — rédaction' if wf['stage']=='writing' else 'Ouvrir Word — commentaires') if comments and self.data['can_act'] else 'Ouvrir Word — lecture seule' if comments else 'Ouvrir le fichier'
+        office = ''
+        if wf['format'] == 'docx' and self.data.get('word_comments') == SCHEME:
+            office = 'Word'
+        if wf['format'] == 'xlsx' and self.data.get('excel_comments') == EXCEL_SCHEME:
+            office = 'Excel'
+        caption = 'Ouvrir le fichier'
+        caption_mode = 'lecture seule'
+        if office:
+            if self.data['can_act']:
+                caption_mode = 'rédaction' if wf['stage'] == 'writing' else 'commentaires'
+            caption = f'Ouvrir {office} — {caption_mode}'
         self.layout.addWidget(button(caption,self.open))
-        if comments and wf['stage'] in ('review','approval') and self.data['can_act']:
-            self.layout.addWidget(label('Ajoutez vos commentaires dans Word (Révision → Nouveau commentaire), puis enregistrez et fermez Word. Le contenu est protégé. Pour le modifier, demandez des corrections.','subtitle',True))
+        if caption_mode == 'commentaires':
+            self.layout.addWidget(label(
+                f'Ajoutez vos commentaires dans {office} (Révision → Nouveau commentaire), puis enregistrez '
+                f'et fermez {office}. Le contenu est protégé. Pour le modifier, demandez des corrections.',
+                'subtitle',True))
         if self.data['can_act']:
             captions=dict(writing='Rédaction terminée',review='Valider la vérification',approval='Approuver')
             self.layout.addWidget(button(captions[wf['stage']],lambda:self.transition('advance'),True))

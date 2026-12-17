@@ -11,6 +11,7 @@ Dans un espace, ouvrir **Registre qualité**. La structure est propre à cet esp
 - Les feuilles peuvent être renommées en double-cliquant leur onglet. Les colonnes se renomment en double-cliquant leur en-tête, ou dans les réglages avancés. Les identifiants restent stables : renommer ne retire aucune valeur.
 - Une colonne libre accepte Texte, Nombre, Date, Oui/Non ou Liste de choix. Les options sont saisies une par ligne. Modifier explicitement ses options ou son type remplace son éventuelle liaison à une liste Excel.
 - Le bouton **+** de la barre des sous-onglets permet aussi d’ajouter une feuille. Les deux petites flèches restent visibles ; elles sont désactivées avec huit feuilles ou moins. Au-delà, elles présentent les feuilles par groupes de huit. Les noms longs sont abrégés et restent lisibles en infobulle.
+- Pour retirer une feuille ajoutée, faire un clic droit sur son onglet, choisir **Supprimer la feuille…**, puis confirmer. Les lignes et les colonnes sont supprimées. Si une liste déroulante utilise cette feuille, retirer d’abord le lien indiqué par Tech Process.
 - Dans une feuille libre, **Nouvelle ligne** ouvre un formulaire construit à partir de ses colonnes. Double-cliquer une cellule permet ensuite sa modification. Entrée valide, Échap annule. Aucune commande de suppression de ligne n’est ajoutée.
 - **Historique des cellules** présente les 500 dernières opérations, avec auteur, date, champ et anciennes/nouvelles valeurs. Le journal complet reste dans la base. Les opérations de structure et d’import sont également journalisées.
 

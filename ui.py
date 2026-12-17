@@ -25,7 +25,7 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','space_creation','global_quality_registry','shared_space_read','task_mail_options','account_functions','automatic_effect_date'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry','space_details','client_planning_details','branding','registry_task_links','document_verifier','modeling','home_families','space_creation','global_quality_registry','shared_space_read','task_mail_options','account_functions','automatic_effect_date'} if demo else set()
         self.quality_panel=None
         self.document_register_panel=None
         self.modeling_panel=None
@@ -353,7 +353,8 @@ class MainWindow(QMainWindow):
         actions.addWidget(self.include_archives)
         actions.setContentsMargins(12,12,12,0);planning_page_layout.addLayout(actions)
         if p.get('archived'):pl.addWidget(label('ESPACE ARCHIVÉ · Consultation de l’historique et des documents en lecture seule.','note',True))
-        self.gantt=CalendarPlanner(tasks)
+        client_project = p['kind'] == 'Projet' and p.get('project_type') == 'Client'
+        self.gantt=CalendarPlanner(tasks, weekly_only=client_project)
 
         planning_header=QHBoxLayout()
         planning_header.addWidget(label('PLANNING GANTT','eyebrow'))
@@ -361,6 +362,10 @@ class MainWindow(QMainWindow):
 
         self.export_pdf_button=button('Exporter en PDF',self.action(self.export_planning_pdf))
         planning_header.addWidget(self.export_pdf_button)
+        if (client_project and detail['manager'] and not detail.get('planning_baseline')
+                and any(not task.get('archived') and task['status'] != 'Annulée' for task in tasks)
+                and 'client_planning_details' in self.server_features):
+            planning_header.addWidget(button('Figer le planning initial', self.action(self.freeze_planning)))
         planning_header.addStretch(1)
         planning_header.setContentsMargins(0,0,0,0)
         actions.addLayout(planning_header,1)
@@ -671,18 +676,28 @@ class MainWindow(QMainWindow):
         d=SpaceForm(self.api,process,'space_details' in self.server_features,self,parent_process=parent_process)
         if d.exec()==QDialog.Accepted:self.cards=self.api.request('/cards');self.tid=None;self.open_process(d.saved_id)
 
+    def freeze_planning(self):
+        from client_export_ui import PlanningBaselineForm
+        tasks = [task for task in self.detail['tasks'] if not task.get('archived') and task['status'] != 'Annulée']
+        dialog = PlanningBaselineForm(self.api, self.detail['process'], tasks, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.open_process(self.pid)
+
     def export_planning_pdf(self):
         from client_planning_pdf import snapshot,export_pdf,page_plan
         from client_export_ui import ClientExportForm
         if not self.authenticated():return
-        self.api.request(f'/processes/{self.pid}')
-        dialog=ClientExportForm(self.gantt.start,self.gantt.end,self,self.client_export_options.get(self.pid))
+        detail = self.api.request(f'/processes/{self.pid}')
+        process = detail['process']
+        client = process['kind'] == 'Projet' and process.get('project_type') == 'Client'
+        dialog=ClientExportForm(self.gantt.start,self.gantt.end,self,self.client_export_options.get(self.pid),client=client)
         if dialog.exec()!=QDialog.Accepted:return
         self.client_export_options[self.pid]=dialog.values
         # Capturer la plage réellement appliquée et toutes les lignes filtrées,
         # indépendamment des barres de défilement et des dates saisies sans appliquer.
-        data=snapshot(self.detail['process'],self.gantt.tasks,self.gantt.start,self.gantt.end,
-                      self.gantt.mode_box.currentText(),today=self.gantt.view.today,options=dialog.options)
+        data=snapshot(process,self.gantt.tasks,self.gantt.start,self.gantt.end,
+                      self.gantt.mode_box.currentText(),today=self.gantt.view.today,options=dialog.options,
+                      client=client,baseline=detail.get('planning_baseline'))
         periods,groups,_=page_plan(data)
         pages=len(periods)*len(groups)
         if pages>20 and QMessageBox.question(self,'Export du planning',

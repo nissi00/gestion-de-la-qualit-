@@ -17,6 +17,8 @@ from core import Error
 from planning_pdf import snapshot as planning_snapshot, font, wrapped, PAGE_W, PAGE_H, MAX_PAGES
 
 MARGIN, NAME_W, TABLE_Y = 28, 242, 30
+CLIENT_COLUMNS = (("Équipements concernés", "equipment", 106), ("Acteurs", "actors", 83))
+BASELINE = "#a9b5c5"
 CHART_W = PAGE_W - 2 * MARGIN - NAME_W
 LEGEND_Y, WEEKS_PER_PAGE = 483, 26
 COLORS = {'done': '#548235', 'current': '#ffc000', 'future': '#0070c0', 'delivery': '#ff0000'}
@@ -27,6 +29,9 @@ MONTHS = ('Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Se
 class ExportOptions:
     delivery: date | None = None
     vacations: tuple = ()
+    author: str = ''
+    revision: str = ''
+    remark: str = ''
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,7 @@ class ClientSnapshot:
     today: date
     exported_at: datetime
     options: ExportOptions
+    client: bool
 
 
 def parse_date(value):
@@ -66,23 +72,35 @@ def parse_options(delivery='', vacations=''):
     return ExportOptions(parse_date(delivery) if delivery.strip() else None, tuple(ranges))
 
 
-def snapshot(process, tasks, start, end, mode='Semaine', today=None, exported_at=None, options=None):
+def snapshot(process, tasks, start, end, mode='Semaine', today=None, exported_at=None, options=None, *,
+             client=False, baseline=None):
     base = planning_snapshot(process, tasks, start, end, mode, today, exported_at)
     options = options or ExportOptions()
     if options.delivery and not base.start <= options.delivery <= base.end:
         raise Error('La date de livraison doit appartenir à la période exportée.')
-    # Les archives et annulations restent consultables dans l'application.
-    active = tuple(t for t in base.tasks if not t.get('archived') and t.get('status') != 'Annulée')
-    return ClientSnapshot(base.process, active, base.start, base.end, base.today, base.exported_at, options)
+    baseline = baseline or {}
+    active = []
+    for task in tasks:
+        if task.get('archived') or task.get('status') == 'Annulée':
+            continue
+        initial = baseline.get(str(task['id'])) if client else None
+        dates = [initial, (task['start'], task['end'])] if initial else [(task['start'], task['end'])]
+        if any(parse_date(first) <= base.end and parse_date(last) >= base.start for first, last in dates):
+            active.append(dict(task, initial_dates=initial))
+    return ClientSnapshot(base.process, tuple(active), base.start, base.end, base.today, base.exported_at, options, client)
 
 
 def week_start(value):
     return value - timedelta(days=value.weekday())
 
 
-def row_layout(task):
-    lines = wrapped(task['title'], QFontMetricsF(font(9, True)), NAME_W - 16)
-    return lines, max(25, len(lines) * 12 + 10)
+def row_layout(task, client):
+    names = wrapped(task['title'], QFontMetricsF(font(9, True)), NAME_W - 16)
+    columns = [names]
+    if client:
+        for _, field, width in CLIENT_COLUMNS:
+            columns.append(wrapped(task.get(field, ''), QFontMetricsF(font(8)), width - 10))
+    return columns, max(25, max(map(len, columns)) * 12 + 10)
 
 
 def header_layout(data):
@@ -98,7 +116,7 @@ def page_plan(data):
     groups, group, height = [], [], 0
     available=LEGEND_Y-18-TABLE_Y-header_layout(data)[1]
     for task in data.tasks:
-        lines, size = row_layout(task)
+        lines, size = row_layout(task, data.client)
         if size > available:
             raise Error('Un nom de tâche est trop long pour le PDF client.')
         if group and height + size > available:
@@ -132,11 +150,13 @@ def hatch(painter, rect):
 
 
 def _table(painter, data, first, count, rows):
-    day_w = CHART_W / (count * 7)
+    extra_width = sum(width for _, _, width in CLIENT_COLUMNS) if data.client else 0
+    chart_width = CHART_W - extra_width
+    day_w = chart_width / (count * 7)
     cell_w = day_w * 7
     heading,head_h=header_layout(data)
     month_h=head_h-22
-    x0, y0 = MARGIN + NAME_W, TABLE_Y + head_h
+    x0, y0 = MARGIN + NAME_W + extra_width, TABLE_Y + head_h
     height = sum(size for _,_,size in rows) or 30
     # Les mois sont rattachés au lundi de chaque semaine, les semaines sont ISO.
     start_month = 0
@@ -158,8 +178,20 @@ def _table(painter, data, first, count, rows):
     for i, part in enumerate(heading):
         text(painter,(MARGIN+5,TABLE_Y+(month_h-len(heading)*11)/2+i*11,NAME_W-10,11),part,9,True)
     text(painter,(MARGIN,TABLE_Y+month_h,NAME_W,22),'Tâches',9,True)
+    if data.client:
+        offset = MARGIN + NAME_W
+        for caption, _, width in CLIENT_COLUMNS:
+            text(painter, (offset, TABLE_Y + month_h, width, 22), caption, 8, True)
+            line(painter, offset, TABLE_Y, offset, y0 + height)
+            offset += width
+        project_meta = '  |  '.join(value for value in (
+            'Rédacteur : ' + data.options.author if data.options.author else '',
+            'Indice : ' + data.options.revision if data.options.revision else ''
+        ) if value)
+        text(painter, (MARGIN, 8, PAGE_W - 2 * MARGIN, 18), project_meta, 9,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
     y=y0
-    for task, names, size in rows:
+    for task, columns, size in rows:
         left, right = max(date.fromisoformat(task['start']),data.start), min(date.fromisoformat(task['end']),data.end)
         total_days=(date.fromisoformat(task['end'])-date.fromisoformat(task['start'])).days+1
         progress=max(0,min(100,task.get('progress',0)))
@@ -168,19 +200,35 @@ def _table(painter, data, first, count, rows):
         color=COLORS['done'] if done else COLORS['current'] if running else COLORS['future']
         start_x=x0+max(0,(left-first).days)*day_w
         end_x=x0+min(count*7,(right-first).days+1)*day_w
+        initial = task.get('initial_dates')
+        bar_height = size - 6 if initial else size
+        if initial:
+            initial_left = max(first, data.start, parse_date(initial[0]))
+            initial_right = min(data.end, parse_date(initial[1]))
+            initial_start_x = x0 + (initial_left - first).days * day_w
+            initial_end_x = x0 + min(count * 7, (initial_right - first).days + 1) * day_w
+            if initial_end_x > initial_start_x:
+                painter.fillRect(QRectF(initial_start_x, y + bar_height, initial_end_x - initial_start_x, 6),
+                                 QColor(BASELINE))
         if end_x>start_x:
-            painter.fillRect(QRectF(start_x,y,end_x-start_x,size),QColor(color))
+            painter.fillRect(QRectF(start_x,y,end_x-start_x,bar_height),QColor(color))
             if running and not done and progress:
                 done_days=total_days*progress/100
                 done_x=x0+((date.fromisoformat(task['start'])-first).days+done_days)*day_w
                 if done_x>start_x:
-                    painter.fillRect(QRectF(start_x,y,min(end_x,done_x)-start_x,size),QColor(COLORS['done']))
+                    painter.fillRect(QRectF(start_x,y,min(end_x,done_x)-start_x,bar_height),QColor(COLORS['done']))
+        names = columns[0]
         for i,name in enumerate(names):
             text(painter,(MARGIN+7,y+(size-len(names)*12)/2+i*12,NAME_W-14,12),name,9,True)
+        offset = MARGIN + NAME_W
+        for parts, (_, _, width) in zip(columns[1:], CLIENT_COLUMNS):
+            for i, part in enumerate(parts):
+                text(painter, (offset + 4, y + (size - len(parts) * 12) / 2 + i * 12, width - 8, 12), part, 8)
+            offset += width
         y+=size
-        line(painter,MARGIN,y,x0+CHART_W,y)
+        line(painter,MARGIN,y,x0+chart_width,y)
     if not rows:
-        text(painter,(MARGIN,y0,NAME_W+CHART_W,30),'Aucune tâche sur cette période.',9)
+        text(painter,(MARGIN,y0,PAGE_W-2*MARGIN,30),'Aucune tâche sur cette période.',9)
     # Les repères occupent la colonne de semaine comme sur le modèle transmis.
     for i in range(count):
         current=first+timedelta(weeks=i)
@@ -192,30 +240,48 @@ def _table(painter, data, first, count, rows):
         if data.options.delivery and current<=data.options.delivery<=last:
             painter.fillRect(rectangle,QColor(COLORS['delivery']))
         line(painter,x0+i*cell_w,TABLE_Y+month_h,x0+i*cell_w,y0+height)
+    if data.client:
+        y = y0
+        for task, _, size in rows:
+            marker = task.get('planning_marker')
+            if marker:
+                when = parse_date(task['end'])
+                index = (when - first).days // 7
+                if data.start <= when <= data.end and 0 <= index < count:
+                    rectangle = (x0 + index * cell_w + 1, y + (size - 13) / 2, cell_w - 2, 13)
+                    painter.fillRect(QRectF(*rectangle), QColor('#fff2be'))
+                    text(painter, rectangle, marker, 7, True)
+            y += size
     for yline in (TABLE_Y,TABLE_Y+month_h,y0,y0+height):
-        line(painter,MARGIN,yline,x0+CHART_W,yline)
+        line(painter,MARGIN,yline,x0+chart_width,yline)
     line(painter,MARGIN,TABLE_Y,MARGIN,y0+height)
     line(painter,x0,TABLE_Y,x0,y0+height)
-    line(painter,x0+CHART_W,TABLE_Y,x0+CHART_W,y0+height)
+    line(painter,x0+chart_width,TABLE_Y,x0+chart_width,y0+height)
     # Redessiner les séparations après les aplats de vacances/livraison.
     y=y0
     for _,_,size in rows:
-        y+=size;line(painter,MARGIN,y,x0+CHART_W,y)
+        y+=size;line(painter,MARGIN,y,x0+chart_width,y)
 
 
 def _footer(painter,data,image,first,count,page,total):
     entries=[('delivery','Rouge : livraison'),('vacations','Périodes de vacances'),
              ('done','Opérations déjà réalisées'),('current','Opérations en cours'),('future','Opérations à venir')]
+    if data.client:
+        if any(task.get('initial_dates') for task in data.tasks):
+            entries.append(('initial', 'Planning initial validé'))
+        entries.append(('marker', 'LDP : levée de préalable · PA : point d’arrêt'))
+    legend_height = 11 if data.client else 14
     for i,(kind,caption) in enumerate(entries):
-        y=LEGEND_Y+i*14
-        cell=QRectF(MARGIN,y,34,14)
-        hatch(painter,cell) if kind=='vacations' else painter.fillRect(cell,QColor(COLORS[kind]))
-        text(painter,(MARGIN+38,y,220,14),caption,8,True,align=Qt.AlignLeft|Qt.AlignVCenter)
+        y=LEGEND_Y+i*legend_height
+        cell=QRectF(MARGIN,y,34,legend_height)
+        colors = {**COLORS, 'initial': BASELINE, 'marker': '#fff2be'}
+        hatch(painter,cell) if kind=='vacations' else painter.fillRect(cell,QColor(colors[kind]))
+        text(painter,(MARGIN+38,y,227,legend_height),caption,8,True,align=Qt.AlignLeft|Qt.AlignVCenter)
         line(painter,MARGIN,y,MARGIN+270,y)
-        line(painter,MARGIN,y,MARGIN,y+14)
-        line(painter,MARGIN+34,y,MARGIN+34,y+14)
-        line(painter,MARGIN+270,y,MARGIN+270,y+14)
-    line(painter,MARGIN,LEGEND_Y+70,MARGIN+270,LEGEND_Y+70)
+        line(painter,MARGIN,y,MARGIN,y+legend_height)
+        line(painter,MARGIN+34,y,MARGIN+34,y+legend_height)
+        line(painter,MARGIN+270,y,MARGIN+270,y+legend_height)
+    line(painter,MARGIN,LEGEND_Y+len(entries)*legend_height,MARGIN+270,LEGEND_Y+len(entries)*legend_height)
     if not image.isNull():
         size=image.size().scaled(125,64,Qt.KeepAspectRatio)
         painter.drawImage(QRectF(PAGE_W-MARGIN-size.width(),LEGEND_Y,size.width(),size.height()),image)
@@ -228,6 +294,10 @@ def _footer(painter,data,image,first,count,page,total):
         detail+='  |  Affaire : '+data.process['case_number']
     if data.options.delivery:
         text(painter,(MARGIN+286,LEGEND_Y,210,24),f'Livraison : {data.options.delivery:%d/%m/%Y}',8,align=Qt.AlignLeft|Qt.AlignVCenter)
+    if data.client and data.options.remark:
+        lines = wrapped('Remarque : ' + data.options.remark, QFontMetricsF(font(8)), 330)
+        for i, value in enumerate(lines):
+            text(painter,(MARGIN+286,LEGEND_Y+25+i*9,330,9),value,8,align=Qt.AlignLeft | Qt.AlignVCenter)
     text(painter,(MARGIN,566,PAGE_W-2*MARGIN,12),detail,8,align=Qt.AlignLeft|Qt.AlignVCenter)
     text(painter,(MARGIN,581,550,10),f'Planning - {data.process["title"]}',7,align=Qt.AlignLeft|Qt.AlignVCenter)
     text(painter,(PAGE_W-MARGIN-180,581,180,10),f'{data.exported_at:%d/%m/%Y}  |  Page {page}/{total}',7,align=Qt.AlignRight|Qt.AlignVCenter)

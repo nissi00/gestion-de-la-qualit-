@@ -65,18 +65,18 @@ class DocumentMetadataTests(unittest.TestCase):
             comment='Correction demandée' if kind=='correct' else ''))
         return self.execute(operation,uid)
 
-    def test_effect_date_blank_until_approval_for_word_and_excel_and_written_in_file(self):
+    def test_effect_date_changes_with_each_status_for_word_and_excel(self):
         class ApprovalDate(date):
             @classmethod
             def today(cls):return cls(2026,12,3)
         for kind,fmt in [('IT','docx'),('FTE','xlsx')]:
             with self.subTest(format=fmt):
                 did = self.create(doc_type=kind,format=fmt,effect_date='date manuelle invalide')
-                for uid in (2,3):
-                    snap = self.store.workflow.snapshot('1',did)
-                    self.assertEqual(snap['document']['effect_date'],'')
+                self.assertEqual(self.store.workflow.snapshot('1',did)['document']['effect_date'],date.today().isoformat())
+                for uid, field in ((2, 'written_date'), (3, 'verified_date')):
                     self.transition(did,uid)
-                self.assertEqual(self.store.workflow.snapshot('1',did)['document']['effect_date'],'')
+                    snap = self.store.workflow.snapshot('1',did)
+                    self.assertEqual(snap['document']['effect_date'],snap['workflow'][field])
                 with patch('document_workflow.date',ApprovalDate):
                     self.transition(did,4)
                 snap = self.store.workflow.snapshot('1',did)
@@ -98,7 +98,7 @@ class DocumentMetadataTests(unittest.TestCase):
             op = self.store.workflow.prepare('4',dict(request_key=str(uuid.uuid4()),kind='advance',
                  document_id=did,version=snap['document']['version'],workflow_version=snap['workflow']['version']))
         self.assertEqual(op['payload']['meta']['effect_date'],'2026-12-03')
-        self.assertEqual(self.store.workflow.snapshot('1',did)['document']['effect_date'],'')
+        self.assertEqual(self.store.workflow.snapshot('1',did)['document']['effect_date'],snap['workflow']['verified_date'])
         self.execute(op,4);self.execute(op,4)
         snap = self.store.workflow.snapshot('1',did)
         self.assertEqual(snap['document']['effect_date'],'2026-12-03')
@@ -120,7 +120,7 @@ class DocumentMetadataTests(unittest.TestCase):
         self.execute(self.store.workflow.prepare('1',data))
         snap = self.store.workflow.snapshot('1',did)
         self.assertEqual(snap['workflow']['writer_function'],'Responsable technique')
-        self.assertEqual(snap['document']['effect_date'],'')
+        self.assertEqual(snap['document']['effect_date'],date.today().isoformat())
         self.assertTrue(any('Technicien' in z.decode('utf-8','ignore') for z in
                             [ZipFile(self.share/'IT-CON-001_Instruction_de_test_A.docx').read('word/document.xml')]))
 

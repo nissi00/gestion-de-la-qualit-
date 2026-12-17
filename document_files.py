@@ -15,6 +15,7 @@ from xml.etree.ElementTree import ParseError
 from core import Error
 from document_generation import generate, digest
 from word_review import content_digest, SCHEME
+from excel_review import content_digest as excel_digest, SCHEME as EXCEL_SCHEME
 
 
 class FileConflict(Error):
@@ -67,6 +68,11 @@ class DocumentFiles:
         ident=op['id']; p=op['payload']; folder=self._journal(ident)
         destination=self.resolve(p['destination']); source=self.resolve(p['source']) if p['source'] else None
         record=folder/'journal.json'; staged=folder/'after.office'; backup=folder/'before.office'
+        content_check = None
+        if p.get('word_comments'):
+            content_check = ('word_content', SCHEME, content_digest)
+        elif p.get('excel_comments'):
+            content_check = ('excel_content', EXCEL_SCHEME, excel_digest)
         try:
             if record.exists():
                 journal=json.loads(record.read_text(encoding='utf-8'))
@@ -83,8 +89,9 @@ class DocumentFiles:
                 if (not source or destination!=source) and destination.exists(): raise Error('Un fichier porte déjà ce nom. Aucun fichier n’a été remplacé.',409)
                 before=source.read_bytes() if source else b''
                 previous = p.get('old_workflow') or {}
-                if p.get('word_comments') and source and previous.get('stage') in ('review','approval','approved') and p['workflow']['stage'] != 'writing':
-                    same = content_digest(before) == previous.get('content_digest') if previous.get('content_scheme') == SCHEME else digest(before) == previous.get('file_digest')
+                if content_check and source and previous.get('stage') in ('review','approval','approved') and p['workflow']['stage'] != 'writing':
+                    _, scheme, checksum = content_check
+                    same = checksum(before) == previous.get('content_digest') if previous.get('content_scheme') == scheme else digest(before) == previous.get('file_digest')
                     if not same:
                         self.cancel(op)
                         raise ContentChanged()
@@ -94,8 +101,9 @@ class DocumentFiles:
                 if source:self._atomic(backup,before)
                 self._atomic(record,json.dumps(journal).encode('utf-8'))
             proof={k:journal[k] for k in ('before_digest','after_digest')}
-            if p.get('word_comments'):
-                proof['word_content'] = dict(scheme=SCHEME,before=content_digest(before) if source else '',after=content_digest(after))
+            if content_check:
+                key, scheme, checksum = content_check
+                proof[key] = dict(scheme=scheme,before=checksum(before) if source else '',after=checksum(after))
             latest=self.api.request('/quality/workflow/operations/'+ident+'/intent',proof)
             # A lost commit response must never replay a file write after another
             # actor has continued the circuit or changed the document.

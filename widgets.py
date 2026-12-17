@@ -248,6 +248,22 @@ class TaskForm(Form):
         if self.mail_options:
             if not task:self.form.addRow('',self.alert_now)
             self.form.addRow('Fréquence des relances',self.frequency)
+        process = detail['process']
+        self.client_fields = {}
+        if (process.get('kind') == 'Projet' and process.get('project_type') == 'Client'
+                and 'client_planning_details' in getattr(parent, 'server_features', ())):
+            for key, title in [('equipment', 'Équipements concernés'), ('actors', 'Acteurs')]:
+                field = QLineEdit((task or {}).get(key, ''))
+                field.setMaxLength(200)
+                field.setEnabled(detail['manager'] and not bool(task and task.get('archived')))
+                self.form.addRow(title, field)
+                self.client_fields[key] = field
+            self.marker = QComboBox()
+            for title, value in [('Aucun', ''), ('LDP · Levée de préalable', 'LDP'), ('PA · Point d’arrêt', 'PA')]:
+                self.marker.addItem(title, value)
+            self.marker.setCurrentIndex(self.marker.findData((task or {}).get('planning_marker', '')))
+            self.marker.setEnabled(detail['manager'] and not bool(task and task.get('archived')))
+            self.form.addRow('Repère du planning', self.marker)
         if not detail['manager']:
             for w in [self.title,self.desc,self.assignee,self.start,self.end,self.doc,self.pred,self.reminder,self.alert_now,self.frequency]:w.setEnabled(False)
         if task and not detail['manager'] and (task['assignee']!=(api.user or {}).get('id') or not detail.get('can_write',True)):
@@ -273,6 +289,9 @@ class TaskForm(Form):
                 data.update(title=self.title.text(),description=self.desc.toPlainText(),assignee=self.assignee.currentData(),
                     start=self.start.date().toString('yyyy-MM-dd'),end=self.end.date().toString('yyyy-MM-dd'),required_doc=self.doc.isChecked(),
                     predecessor=self.pred.currentData(),reminder_days=self.reminder.value())
+                if self.client_fields:
+                    data.update({key: field.text() for key, field in self.client_fields.items()})
+                    data['planning_marker'] = self.marker.currentData()
                 if self.mail_options:
                     data['reminder_interval_days']=self.frequency.value()
                     if not self.task:data['alert_now']=self.alert_now.isChecked()

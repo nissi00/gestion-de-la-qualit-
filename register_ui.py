@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QWidget, QDialog, QVBoxLayout, QHBoxLayout, QTabWidget,
     QListWidget, QLineEdit, QTableWidget, QTableWidgetItem, QComboBox, QDialogButtonBox,
     QFormLayout, QAbstractItemView, QStyledItemDelegate, QInputDialog, QMessageBox,
-    QScrollArea, QHeaderView, QSpinBox, QTextEdit, QTabBar)
+    QScrollArea, QHeaderView, QSpinBox, QTextEdit, QTabBar, QMenu)
 
 from core import Error
 from document_naming import document_name
@@ -128,7 +128,7 @@ class SheetEditor(QWidget):
         row.addLayout(right, 1); root.addLayout(row, 1)
         root.addWidget(button('+ Feuille', self.new_sheet), 0, Qt.AlignLeft)
         self.note = label('Renommer conserve les données et les liens. Les colonnes documentaires intégrées gardent leur type et leurs règles. '
-                          'Les options des feuilles libres peuvent être personnalisées. Aucune suppression de ligne, feuille ou colonne.', 'subtitle', True)
+                          'Les options des feuilles libres peuvent être personnalisées.', 'subtitle', True)
         root.addWidget(self.note)
         self.list.currentRowChanged.connect(self.select)
         self.refresh()
@@ -325,6 +325,9 @@ class StructureController:
             widget.setFixedSize(25, 27); widget.setStyleSheet('padding:0;font-size:17px;'); widget.setAccessibleName(name); row.addWidget(widget)
         panel.tabs.setCornerWidget(corner); self.corner = corner; corner.hide()
         panel.tabs.tabBarDoubleClicked.connect(self.rename_sheet)
+        tab_bar = panel.tabs.tabBar()
+        tab_bar.setContextMenuPolicy(Qt.CustomContextMenu)
+        tab_bar.customContextMenuRequested.connect(self.sheet_menu)
         panel.tabs.currentChanged.connect(self.tab_changed)
         panel.documents_table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         panel.documents_table.setItemDelegate(CellDelegate(self.save_cell, panel.report_error, panel.documents_table))
@@ -492,9 +495,48 @@ class StructureController:
         if self.state and self.state['can_manage']:
             if StructureDialog(self, bool(new)).exec() == QDialog.Accepted: self.panel.reload()
 
+    def sheet_menu(self, position):
+        if not self.state or not self.state['can_manage']:
+            return
+        if 'register_sheet_deletion' not in self.panel.snapshot.get('features', []):
+            return
+        tab_bar = self.panel.tabs.tabBar()
+        index = tab_bar.tabAt(position)
+        if index < 0:
+            return
+        sid = self.panel.tabs.widget(index).property('sheet_id')
+        sheet = next((item for item in self.state['layout']['sheets'] if item['id'] == sid), None)
+        if not sheet or sheet['kind'] != 'table':
+            return
+        menu = QMenu(tab_bar)
+        delete = menu.addAction('Supprimer la feuille…')
+        if menu.exec(tab_bar.mapToGlobal(position)) == delete:
+            self.delete_sheet(sheet)
+
+    def delete_sheet(self, sheet):
+        dialog = QMessageBox(QMessageBox.Warning, 'Supprimer la feuille',
+            f'La feuille « {sheet["name"]} » et toutes ses lignes et colonnes seront supprimées définitivement.',
+            QMessageBox.NoButton, self.panel)
+        cancel = dialog.addButton('Annuler', QMessageBox.RejectRole)
+        delete = dialog.addButton('Supprimer définitivement', QMessageBox.DestructiveRole)
+        dialog.setDefaultButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() != delete:
+            return
+        try:
+            self.post('/sheets/' + sheet['id'] + '/delete', {'version': self.state['layout']['version']})
+        except Error as error:
+            self.panel.report_error(error)
+            return
+        self.panel.reload()
+        self.panel.changed.emit()
+
     def rename_sheet(self, index):
         if not self.state or not self.state['can_manage'] or index < 0: return
-        sheet = self.state['layout']['sheets'][index]
+        sid = self.panel.tabs.widget(index).property('sheet_id')
+        sheet = next((item for item in self.state['layout']['sheets'] if item['id'] == sid), None)
+        if not sheet:
+            return
         text, ok = QInputDialog.getText(self.panel, 'Renommer la feuille', 'Nom de la feuille', text=sheet['name'])
         if ok: self.rename(sheet['id'], None, text)
 

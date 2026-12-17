@@ -8,6 +8,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from datetime import date
 from zipfile import ZipFile, ZIP_DEFLATED
 from xml.etree import ElementTree as ET
 from unittest.mock import patch
@@ -90,6 +91,82 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(current['document']['status'],'En vigueur');self.assertFalse(current['can_act'])
         with self.store.connect() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0],before)
         self.assertEqual(len(current['events']),4)
+
+    def test_effect_date_is_stage_entry_and_existing_review_can_be_backfilled(self):
+        from document_workflow import DocumentWorkflow
+        with patch('document_workflow.date', wraps=date) as clock:
+            clock.today.return_value = date(2026, 12, 1)
+            did = self.create()
+            snapshot = self.store.workflow.snapshot('1', did)
+            self.assertEqual(snapshot['document']['effect_date'], '2026-12-01')
+            clock.today.return_value = date(2026, 12, 2)
+            self.transition(did, 2)
+            snapshot = self.store.workflow.snapshot('1', did)
+            self.assertEqual(snapshot['document']['status'], 'En vérification')
+            self.assertEqual(snapshot['document']['effect_date'], '2026-12-02')
+            self.assertEqual(self.store.quality.snapshot('1', None)['documents'][0]['review_date'], '')
+            with self.store.connect() as connection:
+                connection.execute("UPDATE quality_documents SET status='En rédaction',effect_date='' WHERE id=?", (did,))
+            DocumentWorkflow(self.store)
+            self.assertEqual(self.store.workflow.snapshot('1', did)['document']['effect_date'], '2026-12-02')
+            clock.today.return_value = date(2026, 12, 3)
+            self.transition(did, 3)
+            self.assertEqual(self.store.workflow.snapshot('1', did)['document']['effect_date'], '2026-12-03')
+            clock.today.return_value = date(2026, 12, 4)
+            self.transition(did, 4, 'correct', 'Préciser le contenu.')
+            self.assertEqual(self.store.workflow.snapshot('1', did)['document']['effect_date'], '2026-12-04')
+            for person in (2, 3, 4):
+                self.transition(did, person)
+            approved = self.store.workflow.snapshot('1', did)['document']
+            self.assertEqual(approved['effect_date'], '2026-12-04')
+            self.assertEqual(self.store.quality.snapshot('1', None)['documents'][0]['review_date'], '2029-12-04')
+
+    def test_excel_review_accepts_annotations_and_rejects_modified_cells(self):
+        from document_files import ContentChanged
+        from excel_review import SCHEME, content_digest
+        from word_review import REL
+        did = self.create(doc_type='REG', format='xlsx')
+        path = self.resolve(self.store.workflow.snapshot('1', did)['document']['location'])
+        self.transition(did, 2)
+        original = path.read_bytes()
+        archive = ZipFile(io.BytesIO(original))
+        self.assertEqual(ET.fromstring(archive.read('xl/workbook.xml')).find(f'{{{S}}}workbookProtection').get('lockStructure'), '1')
+        for part in ('xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml'):
+            self.assertEqual(ET.fromstring(archive.read(part)).find(f'{{{S}}}sheetProtection').get('sheet'), '1')
+        self.assertEqual(self.store.workflow.snapshot('1', did)['workflow']['content_scheme'], SCHEME)
+        rel_path = 'xl/worksheets/_rels/sheet1.xml.rels'
+        thread_path = 'xl/threadedComments/threadedComment1.xml'
+        root = ET.fromstring(archive.read(rel_path)) if rel_path in archive.namelist() else ET.Element(f'{{{REL}}}Relationships')
+        ET.SubElement(root, f'{{{REL}}}Relationship', Id='rId999', Target='../threadedComments/threadedComment1.xml',
+                      Type='http://schemas.microsoft.com/office/2017/10/relationships/threadedComment')
+
+        def rewrite(parts):
+            output = io.BytesIO()
+            with ZipFile(output, 'w', ZIP_DEFLATED) as result:
+                for name in archive.namelist():
+                    if name not in parts:
+                        result.writestr(name, archive.read(name))
+                for name, value in parts.items():
+                    result.writestr(name, value)
+            return output.getvalue()
+
+        comments = '<threadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"><threadedComment ref="B3"><text>À préciser</text></threadedComment></threadedComments>'
+        parts = {rel_path: ET.tostring(root), thread_path: comments}
+        annotated = rewrite(parts)
+        self.assertEqual(content_digest(original), content_digest(annotated))
+        sheet = 'xl/worksheets/sheet1.xml'
+        edited = archive.read(sheet).replace('Vérifier les balances'.encode(), b'MODIFICATION')
+        self.assertNotEqual(edited, archive.read(sheet))
+        path.write_bytes(rewrite(dict(parts, **{sheet: edited})))
+        with self.assertRaises(ContentChanged):
+            self.transition(did, 3)
+        path.write_bytes(annotated)
+        self.transition(did, 3)
+        self.assertEqual(ZipFile(path).read(thread_path).decode(), comments)
+        self.transition(did, 4, 'correct', 'Préciser la cellule.')
+        with ZipFile(path) as draft:
+            self.assertIsNone(ET.fromstring(draft.read(sheet)).find(f'{{{S}}}sheetProtection'))
+            self.assertEqual(draft.read(thread_path).decode(), comments)
 
     def test_word_comments_can_be_saved_in_review_and_approval_then_corrected(self):
         from word_review import SCHEME,W

@@ -12,12 +12,18 @@ from zipfile import ZipFile
 
 from word_review import MC, R
 
-SCHEME = 'excel-comments-v1'
+LEGACY_SCHEME = 'excel-comments-v1'
+SCHEME = 'excel-comments-v2'
+SCHEMES = (LEGACY_SCHEME, SCHEME)
 S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 O = 'urn:schemas-microsoft-com:office:office'
 X = 'urn:schemas-microsoft-com:office:excel'
 DCT = 'http://purl.org/dc/terms/'
 CP = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties'
+XR = 'http://schemas.microsoft.com/office/spreadsheetml/2014/revision'
+ABS_PATH = '{http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac}absPath'
+XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
+HEADERS = {'oddHeader', 'evenHeader', 'firstHeader', 'oddFooter', 'evenFooter', 'firstFooter'}
 # Empêche la déprotection accidentelle. Les droits du partage restent la protection d'accès.
 PASSWORD = 'CBAF'
 
@@ -106,7 +112,7 @@ def _tree(element, relation):
     for key, value in element.attrib.items():
         if key in IGNORED_ATTRIBUTES:
             continue
-        if key == '{http://www.w3.org/XML/1998/namespace}space' and element.tag == _tag('t'):
+        if key == XML_SPACE and element.tag == _tag('t'):
             continue
         if key.startswith(f'{{{R}}}') and value in relation:
             value = relation[value]
@@ -143,8 +149,64 @@ def _cell_strings(root, shared):
                 del cell.attrib['t']
 
 
-def content_digest(data):
+def _strip_unused_comment_fonts(styles, sheets):
+    fonts = styles.find(_tag('fonts'))
+    if fonts is None:
+        return
+    # Excel peut ajouter une police pour les notes de compatibilité. Les polices
+    # utilisées par les styles et les guides de prononciation restent comparées.
+    references = (element.get('fontId') for part in (styles, *sheets) for element in part.iter())
+    last_used = max((int(value) for value in references if value is not None), default=0)
+    if last_used + 1 < len(fonts):
+        del fonts[last_used + 1:]
+        fonts.set('count', str(len(fonts)))
+
+
+def _normalize_workbook(root):
+    for item in list(root):
+        if item.tag == f'{{{XR}}}revisionPtr':
+            root.remove(item)
+        elif item.tag == f'{{{MC}}}AlternateContent':
+            # absPath is the folder where Excel last saved this workbook.
+            for branch in list(item):
+                for child in list(branch):
+                    if child.tag == ABS_PATH:
+                        branch.remove(child)
+                if not len(branch):
+                    item.remove(branch)
+            if not len(item):
+                root.remove(item)
+
+
+def _normalize_sheet(root):
+    data = root.find(_tag('sheetData'))
+    if data is not None:
+        for row in list(data):
+            if row.tag != _tag('row'):
+                continue
+            row.attrib.pop('spans', None)
+            for cell in list(row):
+                if cell.tag == _tag('c') and not len(cell) and set(cell.attrib) == {'r'}:
+                    row.remove(cell)
+            if not len(row) and set(row.attrib) == {'r'}:
+                data.remove(row)
+    header = root.find(_tag('headerFooter'))
+    if header is not None:
+        header_tags = {_tag(name) for name in HEADERS}
+        for item in header:
+            if item.tag in header_tags:
+                item.attrib.pop(XML_SPACE, None)
+
+
+def _json(data):
+    return json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
+
+
+def content_digest(data, scheme=SCHEME):
     """Compare les cellules, formules, styles, structure et objets hors commentaires."""
+    if scheme not in SCHEMES:
+        raise ValueError('Version de contrôle Excel inconnue.')
+    canonical = scheme == SCHEME
     with ZipFile(io.BytesIO(data)) as package:
         names = [name for name in package.namelist() if not name.endswith('/')]
         if len(set(names)) != len(names) or 'xl/workbook.xml' not in names:
@@ -162,7 +224,7 @@ def content_digest(data):
                 vml[part] = root
     relationships = {}
     ignored_ids = {}
-    chunks = []
+    relationship_parts = {}
     for part, raw in sorted(files.items()):
         if not part.endswith('.rels'):
             continue
@@ -184,15 +246,34 @@ def content_digest(data):
             else:
                 accepted[key] = (relation.get('Type'), resolved, external)
         relationships[owner], ignored_ids[owner] = accepted, discarded
-        if accepted:
-            chunks.append((part, sorted(accepted.values())))
+        relationship_parts[owner] = part
+    # Le numéro d'un dessin VML peut changer lorsqu'Excel insère le dessin
+    # des notes. Le dessin, ses liens et sa feuille de rattachement restent contrôlés.
+    aliases = {}
+    if canonical:
+        for part, root in vml.items():
+            links = relationships.get(part, {})
+            value = (_tree(root, links), sorted(links.values()))
+            aliases[part] = 'vml:' + hashlib.sha256(_json(value)).hexdigest()
+        relationships = {owner: {key: (kind, aliases.get(target, target) if not external else target, external)
+                                 for key, (kind, target, external) in links.items()}
+                         for owner, links in relationships.items()}
+    chunks = []
+    for owner, part in relationship_parts.items():
+        links = relationships[owner]
+        if links:
+            key = aliases[owner] + '.rels' if owner in aliases else part
+            chunks.append((key, sorted(links.values())))
+    sheets = {part: ET.fromstring(raw) for part, raw in files.items() if WORKSHEET(part)} if canonical else {}
     for part, raw in sorted(files.items()):
         if part in ignored or part.endswith('.rels'):
             continue
         if not (part.endswith('.xml') or part.endswith('.vml')):
             chunks.append((part, hashlib.sha256(raw).hexdigest()))
             continue
-        root = vml[part] if part in vml else ET.fromstring(raw)
+        root = vml.get(part)
+        if root is None:
+            root = sheets[part] if part in sheets else ET.fromstring(raw)
         if part == '[Content_Types].xml':
             for item in list(root):
                 content_type = item.get('ContentType', '').lower()
@@ -200,20 +281,30 @@ def content_digest(data):
                 if (item.get('PartName', '').lstrip('/') in ignored or content_type in ANNOTATION_TYPES
                         or extension == 'vml' and not vml):
                     root.remove(item)
+                elif item.get('PartName', '').lstrip('/') in aliases:
+                    item.set('PartName', aliases[item.get('PartName').lstrip('/')])
             root[:] = sorted(root, key=lambda child: sorted(child.attrib.items()))
         elif part == 'docProps/core.xml':
             for item in list(root):
                 if item.tag in {f'{{{DCT}}}modified', f'{{{CP}}}lastModifiedBy', f'{{{CP}}}revision'}:
                     root.remove(item)
         elif part == 'xl/workbook.xml':
+            if canonical:
+                _normalize_workbook(root)
             for item in list(root):
                 if item.tag in {_tag(key) for key in ('fileVersion', 'bookViews', 'calcPr')}:
                     root.remove(item)
+        elif part == 'xl/styles.xml' and canonical:
+            _strip_unused_comment_fonts(root, sheets.values())
         elif WORKSHEET(part):
             for item in list(root):
                 if (item.tag in {_tag('dimension'), _tag('sheetViews')}
                         or item.tag == _tag('legacyDrawing') and item.get(f'{{{R}}}id') in ignored_ids.get(part, ())):
                     root.remove(item)
             _cell_strings(root, shared)
-        chunks.append((part, _tree(root, relationships.get(part, {}))))
-    return hashlib.sha256(json.dumps(chunks, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+            if canonical:
+                _normalize_sheet(root)
+        chunks.append((aliases.get(part, part), _tree(root, relationships.get(part, {}))))
+    if canonical:
+        chunks.sort(key=lambda item: item[0])
+    return hashlib.sha256(_json(chunks)).hexdigest()

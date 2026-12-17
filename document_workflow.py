@@ -10,7 +10,8 @@ from quality import FIELDS, _date, _string, _reference, _integer
 from document_generation import FORMATS, filename
 from shared_files import shared_folder
 from word_review import SCHEME
-from excel_review import SCHEME as EXCEL_SCHEME
+from excel_review import LEGACY_SCHEME as EXCEL_LEGACY_SCHEME
+from excel_review import SCHEME as EXCEL_SCHEME, SCHEMES as EXCEL_SCHEMES
 
 ROLES = ('writer', 'verifier', 'approver')
 STAGES = ('writing', 'review', 'approval', 'approved')
@@ -268,7 +269,7 @@ class DocumentWorkflow:
                     meta['effect_date'] = self._effect_date(c, {'effect_date': ''}, wf)
             use_comments = comments == SCHEME and wf['format'] == 'docx'
             use_excel = wf['format'] == 'xlsx' and (
-                wf['stage'] != 'writing' or (oldwf or {}).get('content_scheme') == EXCEL_SCHEME
+                wf['stage'] != 'writing' or (oldwf or {}).get('content_scheme') in EXCEL_SCHEMES
             )
             process = next((r['label'] for r in q._get_settings(c,None)['catalogs']['processes'] if r['code']==meta['process_code']),meta['process_code'])
             meta.update({k:v for k,v in wf.items() if k not in ('version',)})
@@ -283,6 +284,8 @@ class DocumentWorkflow:
             payload = dict(kind=kind,meta=meta,workflow=wf,old=old,old_workflow=oldwf,
                            source=old['location'] if old else '',destination=destination,comment=comment,word_comments=use_comments,excel_comments=use_excel,
                            register_data={k:data[k] for k in ('layout_version','register_values') if k in data})
+            if use_excel:
+                payload['excel_scheme'] = EXCEL_SCHEME
             ident = str(uuid.uuid4()); now = stamp()
             c.execute('INSERT INTO document_operations(id,uid,did,request_key,payload,created,updated) VALUES(?,?,?,?,?,?,?)',
                       (ident,u['id'],old['id'] if old else None,key,json.dumps(payload,ensure_ascii=False),now,now))
@@ -307,7 +310,9 @@ class DocumentWorkflow:
                 if not isinstance(before,str) or not isinstance(after,str) or not re.fullmatch('[0-9a-f]{64}',after) or (before and not re.fullmatch('[0-9a-f]{64}',before)):
                     raise Error('Empreintes de fichier invalides.')
                 if bool(before) != bool(old): raise Error('Le fichier source est requis pour cette opération.')
-                scheme = SCHEME if p.get('word_comments') else EXCEL_SCHEME if p.get('excel_comments') else ''
+                scheme = SCHEME if p.get('word_comments') else ''
+                if p.get('excel_comments'):
+                    scheme = p.get('excel_scheme', EXCEL_LEGACY_SCHEME)
                 if scheme:
                     office = 'Word' if scheme == SCHEME else 'Excel'
                     content = data.get(office.lower() + '_content')
@@ -317,7 +322,11 @@ class DocumentWorkflow:
                     check = old and p['old_workflow']['stage'] in ('review','approval','approved') and wf['stage'] != 'writing'
                     if check:
                         previous = p['old_workflow']
-                        same = content['before'] == previous.get('content_digest') if previous.get('content_scheme') == scheme else before == previous['file_digest']
+                        known_schemes = EXCEL_SCHEMES if p.get('excel_comments') else (SCHEME,)
+                        if previous.get('content_scheme') in known_schemes:
+                            same = content['before'] == previous.get('content_digest')
+                        else:
+                            same = before == previous['file_digest']
                         if not same:
                             raise Error('Le contenu du document a changé depuis la dernière étape. Demandez des corrections pour revenir en rédaction. Les commentaires seuls sont autorisés.',409)
                     if row['state'] == 'intent' and p.get('content_after') != content['after']:
@@ -352,7 +361,7 @@ class DocumentWorkflow:
                 q._reserve(c,meta['pid'],meta['reference'],did)
                 wf=dict(wf,file_digest=row['after_digest']); wf.pop('version',None)
                 if p.get('word_comments') or p.get('excel_comments'):
-                    scheme = SCHEME if p.get('word_comments') else EXCEL_SCHEME
+                    scheme = SCHEME if p.get('word_comments') else p.get('excel_scheme', EXCEL_LEGACY_SCHEME)
                     wf.update(content_scheme=scheme,content_digest=p['content_after'])
                 c.execute('INSERT INTO document_workflows(did,data) VALUES(?,?) ON CONFLICT(did) DO UPDATE SET data=excluded.data,version=version+1',(did,json.dumps(wf,ensure_ascii=False)))
                 if wf.get('task_id'):

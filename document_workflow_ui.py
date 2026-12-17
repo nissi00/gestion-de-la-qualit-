@@ -13,7 +13,7 @@ from document_generation import FORMATS, digest
 from document_files import DocumentFiles,FileConflict,ContentChanged
 from shared_files import portable_folder
 from word_review import SCHEME
-from excel_review import SCHEME as EXCEL_SCHEME
+from excel_review import SCHEMES as EXCEL_SCHEMES
 
 
 def open_file(location, parent=None):
@@ -26,7 +26,7 @@ def open_document(api, did, parent=None):
     current = api.request(f'/quality/documents/{did}/workflow')
     wf = current['workflow']; changed = False
     word = wf['format'] == 'docx' and current.get('word_comments') == SCHEME
-    excel = wf['format'] == 'xlsx' and current.get('excel_comments') == EXCEL_SCHEME
+    excel = wf['format'] == 'xlsx' and current.get('excel_comments') in EXCEL_SCHEMES
     if not (word or excel):
         open_file(current['document']['location'],parent)
         return False
@@ -34,7 +34,7 @@ def open_document(api, did, parent=None):
     if excel and active and wf['stage'] == 'writing':
         open_file(current['document']['location'],parent)
         return False
-    expected = SCHEME if word else EXCEL_SCHEME
+    expected = SCHEME if word else current['excel_comments']
     if active and wf['stage'] in ('review','approval') and wf.get('content_scheme') != expected:
         doc = current['document']
         operation = api.request('/quality/workflow/prepare',dict(kind='protect',word_comments=SCHEME,
@@ -264,7 +264,7 @@ class WorkflowDialog(QDialog):
         office = ''
         if wf['format'] == 'docx' and self.data.get('word_comments') == SCHEME:
             office = 'Word'
-        if wf['format'] == 'xlsx' and self.data.get('excel_comments') == EXCEL_SCHEME:
+        if wf['format'] == 'xlsx' and self.data.get('excel_comments') in EXCEL_SCHEMES:
             office = 'Excel'
         caption = 'Ouvrir le fichier'
         caption_mode = 'lecture seule'

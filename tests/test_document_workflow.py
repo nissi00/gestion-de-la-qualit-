@@ -123,7 +123,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_excel_review_accepts_annotations_and_rejects_modified_cells(self):
         from document_files import ContentChanged
-        from excel_review import SCHEME, content_digest
+        from excel_review import LEGACY_SCHEME, SCHEME, content_digest
         from word_review import REL
         did = self.create(doc_type='REG', format='xlsx')
         path = self.resolve(self.store.workflow.snapshot('1', did)['document']['location'])
@@ -140,24 +140,48 @@ class WorkflowTests(unittest.TestCase):
         ET.SubElement(root, f'{{{REL}}}Relationship', Id='rId999', Target='../threadedComments/threadedComment1.xml',
                       Type='http://schemas.microsoft.com/office/2017/10/relationships/threadedComment')
 
-        def rewrite(parts):
+        def rewrite(parts, removed=()):
             output = io.BytesIO()
             with ZipFile(output, 'w', ZIP_DEFLATED) as result:
                 for name in archive.namelist():
-                    if name not in parts:
+                    if name not in parts and name not in removed:
                         result.writestr(name, archive.read(name))
                 for name, value in parts.items():
                     result.writestr(name, value)
             return output.getvalue()
 
         comments = '<threadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"><threadedComment ref="B3"><text>À préciser</text></threadedComment></threadedComments>'
-        parts = {rel_path: ET.tostring(root), thread_path: comments}
-        annotated = rewrite(parts)
+        # Excel insère le dessin des notes en première position et renumérote
+        # le dessin qui portait déjà le logo dans l’en-tête de la seconde feuille.
+        logo = 'xl/drawings/vmlDrawing1.vml'
+        logo_links = 'xl/drawings/_rels/vmlDrawing1.vml.rels'
+        sheet_links = 'xl/worksheets/_rels/sheet2.xml.rels'
+        styles = ET.fromstring(archive.read('xl/styles.xml'))
+        fonts = styles.find(f'{{{S}}}fonts')
+        font = ET.SubElement(fonts, f'{{{S}}}font')
+        ET.SubElement(font, f'{{{S}}}name', val='Tahoma')
+        fonts.set('count', str(len(fonts)))
+        parts = {
+            rel_path: ET.tostring(root), thread_path: comments,
+            logo: '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel">'
+                  '<v:shape><x:ClientData ObjectType="Note"/></v:shape></xml>',
+            'xl/drawings/vmlDrawing2.vml': archive.read(logo),
+            'xl/drawings/_rels/vmlDrawing2.vml.rels': archive.read(logo_links),
+            sheet_links: archive.read(sheet_links).replace(b'vmlDrawing1.vml', b'vmlDrawing2.vml'),
+            'xl/styles.xml': ET.tostring(styles),
+        }
+        removed = (logo_links,)
+        annotated = rewrite(parts, removed)
+        self.assertNotEqual(content_digest(original, LEGACY_SCHEME), content_digest(annotated, LEGACY_SCHEME))
         self.assertEqual(content_digest(original), content_digest(annotated))
+        changed_logo = archive.read(logo).replace(b'width:', b'height:', 1)
+        self.assertNotEqual(content_digest(original), content_digest(rewrite(
+            dict(parts, **{'xl/drawings/vmlDrawing2.vml': changed_logo}), removed
+        )))
         sheet = 'xl/worksheets/sheet1.xml'
         edited = archive.read(sheet).replace('Vérifier les balances'.encode(), b'MODIFICATION')
         self.assertNotEqual(edited, archive.read(sheet))
-        path.write_bytes(rewrite(dict(parts, **{sheet: edited})))
+        path.write_bytes(rewrite(dict(parts, **{sheet: edited}), removed))
         with self.assertRaises(ContentChanged):
             self.transition(did, 3)
         path.write_bytes(annotated)
@@ -167,6 +191,25 @@ class WorkflowTests(unittest.TestCase):
         with ZipFile(path) as draft:
             self.assertIsNone(ET.fromstring(draft.read(sheet)).find(f'{{{S}}}sheetProtection'))
             self.assertEqual(draft.read(thread_path).decode(), comments)
+
+    def test_prepared_legacy_excel_operation_can_resume_and_upgrade(self):
+        from excel_review import LEGACY_SCHEME, SCHEME
+        did = self.create(doc_type='REG', format='xlsx')
+        snap = self.store.workflow.snapshot('2', did)
+        op = self.store.workflow.prepare('2', dict(kind='advance', request_key=str(uuid.uuid4()),
+            document_id=did, version=snap['document']['version'], workflow_version=snap['workflow']['version']))
+        op['payload'].pop('excel_scheme')
+        with self.store.connect() as connection:
+            connection.execute('UPDATE document_operations SET payload=? WHERE id=?', (
+                json.dumps(op['payload']), op['id']
+            ))
+        self.files(2).execute(op)
+        self.assertEqual(self.store.workflow.snapshot('1', did)['workflow']['content_scheme'], LEGACY_SCHEME)
+
+        self.transition(did, 3)
+        self.assertEqual(self.store.workflow.snapshot('1', did)['workflow']['content_scheme'], SCHEME)
+        self.transition(did, 4)
+        self.assertEqual(self.store.workflow.snapshot('1', did)['workflow']['stage'], 'approved')
 
     def test_word_comments_can_be_saved_in_review_and_approval_then_corrected(self):
         from word_review import SCHEME,W

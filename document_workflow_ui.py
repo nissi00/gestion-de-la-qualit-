@@ -1,14 +1,14 @@
 """Un formulaire documentaire réutilisé depuis le registre et le planning."""
 import uuid
 from pathlib import Path
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QDate, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLineEdit, QComboBox, QCheckBox,
-                               QFileDialog, QMessageBox, QVBoxLayout, QHBoxLayout, QInputDialog, QSpinBox)
+                               QFileDialog, QMessageBox, QVBoxLayout, QHBoxLayout, QInputDialog, QSpinBox, QDateEdit)
 from core import Error
 from widgets import Form, label, button, table
 from quality_ui import QualityForm, coded_combo, combo, day, iso_date
-from document_workflow import ROLES, LABELS
+from document_workflow import DUE, ROLES, LABELS
 from document_generation import FORMATS, digest
 from document_files import DocumentFiles,FileConflict,ContentChanged
 from shared_files import portable_folder
@@ -55,6 +55,7 @@ class WorkflowForm(QualityForm):
         self.comments_scheme=options.get('word_comments')
         self.account_functions=options.get('account_functions',False)
         self.automatic_effect_date=options.get('automatic_effect_date',False)
+        self.stage_deadlines = options.get('stage_deadlines', False)
         self.people={person['id']:person for person in people}
         if current:self.form.addRow('Référence',label(current['reference']))
         self.doc_type=coded_combo([t for t in catalogs['types'] if t['code'] in FORMATS],current.get('doc_type',''))
@@ -89,9 +90,15 @@ class WorkflowForm(QualityForm):
             for user in people: person.addItem(user['name']+' — '+user['email'],user['id'])
             selected=wf.get(role+'_id',task.get('assignee') if task and role=='writer' else options['user_id'] if role=='writer' else None)
             person.setCurrentIndex(max(0,person.findData(selected)))
-            function=QLineEdit(wf.get(role+'_function','')); deadline=QLineEdit(day(wf.get(due,''))); deadline.setPlaceholderText('jj/mm/aaaa')
-            self.form.addRow(captions[role]+' *',person); self.form.addRow('Fonction *',function); self.form.addRow('Échéance '+captions[role].lower()+' *',deadline)
-            self.role_fields[role]=(person,function,deadline,due)
+            function = QLineEdit(wf.get(role + '_function', ''))
+            self.form.addRow(captions[role] + ' *', person)
+            self.form.addRow('Fonction *', function)
+            deadline = None
+            if not self.stage_deadlines:
+                deadline = QLineEdit(day(wf.get(due, '')))
+                deadline.setPlaceholderText('jj/mm/aaaa')
+                self.form.addRow('Échéance ' + captions[role].lower() + ' *', deadline)
+            self.role_fields[role] = (person, function, deadline, due)
             if self.account_functions:
                 function.setReadOnly(True);function.setPlaceholderText('À renseigner dans Administration → Comptes')
                 person.currentIndexChanged.connect(lambda _index,role=role:self.update_function(role))
@@ -163,7 +170,10 @@ class WorkflowForm(QualityForm):
             result['review_months_override'] = self.review_period.value() or None        
         if not self.automatic_effect_date:result['effect_date']=iso_date(self.effect_date.text())
         for role,(person,function,deadline,due) in self.role_fields.items():
-            result[role+'_id']=person.currentData(); result[role+'_function']=function.text().strip(); result[due]=iso_date(deadline.text())
+            result[role + '_id'] = person.currentData()
+            result[role + '_function'] = function.text().strip()
+            if deadline is not None:
+                result[due] = iso_date(deadline.text())
         if self.comments_scheme == SCHEME: result['word_comments']=SCHEME
         if self.document:result.update(document_id=self.document['id'],version=self.document['version'],workflow_version=self.document['workflow']['version'])
         if self.task:result.update(task_id=self.task['id'],delivery=self.delivery.currentData())
@@ -200,6 +210,22 @@ class WorkflowForm(QualityForm):
         else:super().reject()
 
 
+class NextDeadlineForm(Form):
+    def __init__(self, stage, saved_date, parent):
+        super().__init__('Transmettre pour ' + LABELS[stage].lower(),
+                         'Enregistrez et fermez le fichier avant de transmettre le document.', parent)
+        self.deadline = QDateEdit()
+        self.deadline.setCalendarPopup(True)
+        self.deadline.setDisplayFormat('dd/MM/yyyy')
+        previous = QDate.fromString(saved_date, 'yyyy-MM-dd')
+        self.deadline.setDate(previous if previous.isValid() else QDate.currentDate())
+        self.form.addRow('Échéance de ' + LABELS[stage].lower() + ' *', self.deadline)
+        self.buttons.button(QDialogButtonBox.Save).setText('Transmettre')
+
+    def save(self):
+        self.accept()
+
+
 class WorkflowDialog(QDialog):
     def __init__(self,api,did,parent):
         super().__init__(parent); self.api=api; self.did=did; self.changed=False
@@ -213,7 +239,14 @@ class WorkflowDialog(QDialog):
             if item.widget():item.widget().deleteLater()
         self.data=data; doc=self.data['document']; wf=self.data['workflow']
         self.layout.addWidget(label(doc['reference']+' — '+doc['title'],'cardTitle',True)); self.layout.addWidget(label('Étape : '+LABELS[wf['stage']],'subtitle'))
-        self.layout.addWidget(label('\n'.join(doc[r]+' · '+wf[r+'_function']+' · échéance '+day(wf[d]) for r,d in zip(ROLES,('writing_due','review_due','approval_due'))),'subtitle',True))
+        people = []
+        for role, field in zip(ROLES, DUE.values()):
+            due = wf.get(field, '')
+            details = doc[role] + ' · ' + wf[role + '_function']
+            if due:
+                details += ' · échéance ' + day(due)
+            people.append(details)
+        self.layout.addWidget(label('\n'.join(people), 'subtitle', True))
         self.layout.addWidget(label('Rédigé : '+(day(wf['written_date']) or '—')+' · Vérifié : '+(day(wf['verified_date']) or '—')+' · Approuvé : '+(day(wf['approved_date']) or '—'),'subtitle',True))
         comments = wf['format']=='docx' and self.data.get('word_comments')==SCHEME
         caption = ('Ouvrir Word — rédaction' if wf['stage']=='writing' else 'Ouvrir Word — commentaires') if comments and self.data['can_act'] else 'Ouvrir Word — lecture seule' if comments else 'Ouvrir le fichier'
@@ -241,15 +274,26 @@ class WorkflowDialog(QDialog):
         if failure:self.error.setText(str(failure))
 
     def transition(self,kind):
-        comment=''
+        doc, wf = self.data['document'], self.data['workflow']
+        next_stage = {'writing': 'review', 'review': 'approval'}.get(wf['stage'])
+        comment, next_due = '', None
         if kind=='correct':
             comment,ok=QInputDialog.getMultiLineText(self,'Corrections demandées','Précisez les corrections à apporter :')
             if not ok:return
+        elif next_stage and self.data.get('stage_deadlines'):
+            form = NextDeadlineForm(next_stage, wf.get(DUE[next_stage], ''), self)
+            try:
+                if form.exec() != QDialog.Accepted:
+                    return
+                next_due = form.deadline.date().toString('yyyy-MM-dd')
+            finally:
+                form.deleteLater()
         else:
             if QMessageBox.question(self,'Confirmer l’étape','Le fichier est-il enregistré et fermé ? Confirmer la fin de cette étape ?',QMessageBox.Yes|QMessageBox.Cancel,QMessageBox.Cancel)!=QMessageBox.Yes:return
         try:
-            doc=self.data['document']; wf=self.data['workflow']
             data=dict(kind=kind,request_key=str(uuid.uuid4()),document_id=self.did,version=doc['version'],workflow_version=wf['version'],comment=comment)
+            if next_due is not None:
+                data['next_due'] = next_due
             if self.data.get('word_comments')==SCHEME:data['word_comments']=SCHEME
             op=self.api.request('/quality/workflow/prepare',data)
             DocumentFiles(self.api).execute(op); self.changed=True; self.refresh()

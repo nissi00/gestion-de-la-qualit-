@@ -56,7 +56,8 @@ class DocumentWorkflow:
         with self.store.connect() as c:
             user = self.store.user(c, token)
             return dict(users=[dict(r) for r in c.execute('SELECT id,name,email,job_title FROM users WHERE active=1 ORDER BY name')],
-                        formats=FORMATS,user_id=user['id'],word_comments=SCHEME,account_functions=True,automatic_effect_date=True)
+                        formats=FORMATS,user_id=user['id'],word_comments=SCHEME,account_functions=True,
+                        automatic_effect_date=True,stage_deadlines=True)
 
     @staticmethod
     def load(c, did):
@@ -82,7 +83,7 @@ class DocumentWorkflow:
             wf = self.load(c,did)
             if not wf: raise Error('Cette fiche est antérieure au circuit documentaire.',409)
             events = [dict(r) for r in c.execute('SELECT e.id,e.action,e.comment,e.created,u.name AS actor FROM document_events e LEFT JOIN users u ON u.id=e.uid WHERE e.did=? ORDER BY e.id DESC',(did,))]
-            return dict(document=doc,workflow=wf,events=events,word_comments=SCHEME,
+            return dict(document=doc,workflow=wf,events=events,word_comments=SCHEME,stage_deadlines=True,
                         can_act=self.actor(wf)==user['id'] and self.available(c,doc,wf))
 
     def pending(self, token):
@@ -116,9 +117,15 @@ class DocumentWorkflow:
             wf[role+'_function'] = _string(function,role+'_function',True,200)
         if meta['process_code'] in ('CON','SIMU','FAB') and len({wf[r+'_id'] for r in ROLES}) != 3:
             raise Error('Conception, Simulation et Fabrication exigent trois personnes distinctes.')
-        for key in DUE.values(): wf[key] = _date(data.get(key,''),key,True)
-        if not wf['writing_due'] <= wf['review_due'] <= wf['approval_due']:
-            raise Error('Les échéances doivent suivre l’ordre rédaction, vérification, approbation.')
+        if any(key in data for key in DUE.values()):
+            # Les anciens clients envoient les trois échéances dans le formulaire.
+            for key in DUE.values():
+                wf[key] = _date(data.get(key, ''), key, True)
+            if not wf['writing_due'] <= wf['review_due'] <= wf['approval_due']:
+                raise Error('Les échéances doivent suivre l’ordre rédaction, vérification, approbation.')
+        else:
+            for key in DUE.values():
+                wf[key] = (previous or {}).get(key, '')
         if type(data.get('notify',False)) is not bool: raise Error('Option de notification invalide.')
         wf['notify'] = data.get('notify',False)
         return wf
@@ -157,8 +164,15 @@ class DocumentWorkflow:
                     for field in DATES.values(): wf[field]=''
                 else:
                     comment = ''
+                    next_stage = STAGES[STAGES.index(stage) + 1]
+                    if next_stage in ('review', 'approval'):
+                        field = DUE[next_stage]
+                        deadline = data.get('next_due', wf.get(field, ''))
+                        if not deadline:
+                            raise Error(f'Renseignez l’échéance de {LABELS[next_stage].lower()} avant de transmettre.')
+                        wf[field] = _date(deadline, field, True)
                     wf[DATES[stage]] = date.today().isoformat()
-                    wf['stage'] = STAGES[STAGES.index(stage)+1]
+                    wf['stage'] = next_stage
                 if kind != 'protect': wf['serial'] += 1
             else:
                 meta = q._metadata(dict(data,status='En rédaction',effect_date='',location=(old or {}).get('location','')),q._get_settings(c,None),old)

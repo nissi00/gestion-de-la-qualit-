@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt,QUrl,QTimer
 from PySide6.QtGui import QColor,QDesktopServices
 from PySide6.QtWidgets import (QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QGridLayout,QScrollArea,QSplitter,QTabWidget,
-    QListWidget,QListWidgetItem,QLineEdit,QTextEdit,QComboBox,QCheckBox,QDialog,QMessageBox,QFileDialog,QSizePolicy,QDialogButtonBox,QTableWidget,QTableWidgetItem)
+    QListWidget,QListWidgetItem,QLineEdit,QTextEdit,QComboBox,QCheckBox,QDialog,QMessageBox,QFileDialog,QSizePolicy,QDialogButtonBox,QHeaderView,QTableWidget,QTableWidgetItem)
 from core import Error
 from version import APP_VERSION
 from widgets import STYLE,label,button,panel,table,Login,TaskForm,Form,PasswordField,PasswordChange
@@ -721,16 +721,53 @@ class MainWindow(QMainWindow):
         self.heading(layout,'Mon activité','Bonjour, '+data['user']['name'].split()[0],'Les tâches qui vous sont affectées, dans vos espaces autorisés.',[button('Actualiser',self.action(self.dashboard))])
         self.metrics(layout,[(len(active),'tâches actives','Tous vos espaces confondus'),(sum(late(t) for t in active),'en retard','À traiter en priorité'),(sum(str(date.today())<=t['end']<=str(date.today()+timedelta(days=7)) for t in active),'à 7 jours','Vos prochaines échéances')])
         tabs=QTabWidget()
-        for caption,group in [('À réaliser',active),('Terminées / annulées',[t for t in tasks if t not in active])]:
-            w=table(['Tâche','Espace','Échéance','Statut','Avancement','Action documentaire'],[(t['title'],t['process_title'],day(t['end']),t['status']+(' · retard' if late(t) else ''),f"{t['progress']} %",' · '.join(d['action']+' : '+d['reference'] for d in t.get('document_actions',[]))) for t in group])
-            for i,t in enumerate(group):
-                w.item(i,0).setData(Qt.UserRole,(t['pid'],t['id']))
-                if late(t):w.item(i,3).setForeground(QColor('#bf4556'))
-            w.cellDoubleClicked.connect(lambda row,col,widget=w:self.action(self.open_dashboard_task,widget,row)());tabs.addTab(w,f'{caption} ({len(group)})')
+        for caption, group, show_start in (
+            ('À réaliser', active, True),
+            ('Terminées / annulées', [t for t in tasks if t not in active], False),
+        ):
+            headers = ['Tâche', 'Espace', 'Échéance', 'Statut', 'Avancement', 'Action documentaire']
+            if show_start:
+                headers.insert(2, 'Date de début')
+            rows = []
+            for task in group:
+                actions = ' · '.join(d['action'] + ' : ' + d['reference'] for d in task.get('document_actions', []))
+                row = [task['title'], task['process_title'], day(task['end']),
+                       task['status'] + (' · retard' if late(task) else ''), f"{task['progress']} %", actions]
+                if show_start:
+                    row.insert(2, day(task['start']))
+                rows.append(row)
+            widget = table(headers, rows)
+            status_column = headers.index('Statut')
+            if show_start:
+                alignments = [
+                    Qt.AlignCenter if header in ('Date de début', 'Échéance', 'Avancement')
+                    else Qt.AlignLeft | Qt.AlignVCenter
+                    for header in headers
+                ]
+                widget.setStyleSheet(
+                    'QTableWidget::item { border-right: 1px solid #e1e9ef; }'
+                    'QHeaderView::section { border-right: 1px solid #d6e2e9; }'
+                )
+                for column, alignment in enumerate(alignments):
+                    widget.horizontalHeaderItem(column).setTextAlignment(alignment)
+                    if headers[column] in ('Date de début', 'Échéance', 'Avancement'):
+                        widget.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+            for row, task in enumerate(group):
+                widget.item(row, 0).setData(Qt.UserRole, (task['pid'], task['id']))
+                if late(task):
+                    widget.item(row, status_column).setForeground(QColor('#bf4556'))
+                if show_start:
+                    for column, alignment in enumerate(alignments):
+                        widget.item(row, column).setTextAlignment(alignment)
+            widget.cellDoubleClicked.connect(
+                lambda row, col, table_widget=widget: self.action(self.open_dashboard_task, table_widget, row)()
+            )
+            tabs.addTab(widget, f'{caption} ({len(group)})')
         if 'document_actions' in data:
             documents=data['document_actions'];page=QWidget();doc_layout=QVBoxLayout(page)
             doc_layout.addWidget(label('Vos étapes actives. Les étapes portées par une tâche du planning sont indiquées sur cette tâche.','subtitle',True))
-            listing=table(['Référence','Nom','Action attendue','Échéance'],[(d['reference'],d['title'],d['action'],day(d['due'])) for d in documents])
+            listing=table(['Référence','Nom','Action attendue','Échéance'],
+                          [(d['reference'],d['title'],d['action'],day(d['due']) if d['due'] else '—') for d in documents])
             for i,d in enumerate(documents):listing.item(i,0).setData(Qt.UserRole,d['id'])
             def selected_document():
                 row=listing.currentRow()

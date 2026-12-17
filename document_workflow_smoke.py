@@ -10,6 +10,16 @@ from transport import Client
 from word_review import SCHEME,content_digest
 
 
+def step_payload(snapshot, kind='advance', comment=''):
+    document, workflow = snapshot['document'], snapshot['workflow']
+    payload = dict(kind=kind, word_comments=SCHEME, request_key=str(uuid.uuid4()),
+                   document_id=document['id'], version=document['version'],
+                   workflow_version=workflow['version'], comment=comment)
+    if kind == 'advance' and workflow['stage'] in ('writing', 'review'):
+        payload['next_due'] = {'writing': '2026-11-25', 'review': '2026-11-27'}[workflow['stage']]
+    return payload
+
+
 def check(api,window,root):
     window.quality_registry();panel=window.quality_panel
     form=WorkflowForm(api,panel,panel.snapshot)
@@ -17,12 +27,14 @@ def check(api,window,root):
     form.title.setText('Instruction fictive de contrôle');form.indice.setText('A')
     form.folder.setText(r'\\partage-test\documents\controles')
     for role,uid in [('writer',2),('verifier',3),('approver',4)]:
-        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(uid));deadline.setText('25/11/2026')
+        person = form.role_fields[role][0]
+        person.setCurrentIndex(person.findData(uid))
     assert not form.notify.isChecked() and form.location.isReadOnly()
     assert not hasattr(form,'effect_date')
     assert all(function.isReadOnly() and function.text() for _,function,_,_ in form.role_fields.values())
     form.notify.setChecked(True)
     op=api.request('/quality/workflow/prepare',form.payload());folder=Path(root)/'document-files';folder.mkdir()
+    assert all(not op['payload']['workflow'][key] for key in ('writing_due', 'review_due', 'approval_due'))
     resolve=lambda path:folder/ntpath.basename(path)
     client=DocumentFiles(api,Path(root)/'document-journal',resolve)
     did=client.execute(op)['id'];assert resolve(op['payload']['destination']).is_file()
@@ -34,14 +46,16 @@ def check(api,window,root):
     for username in ('alice','bruno','claire'):
         actor=Client(api.address);actor.login(username,'Demo-2026!')
         dialog=WorkflowDialog(actor,did,window);assert dialog.data['can_act'];dialog.close();dialog.deleteLater()
-        snap=actor.request(f'/quality/documents/{did}/workflow');d=snap['document'];wf=snap['workflow']
+        snap=actor.request(f'/quality/documents/{did}/workflow')
         assert any(item['id']==did for item in actor.request('/dashboard')['document_actions'])
-        operation=actor.request('/quality/workflow/prepare',dict(kind='advance',word_comments=SCHEME,request_key=str(uuid.uuid4()),document_id=did,version=d['version'],workflow_version=wf['version']))
+        operation=actor.request('/quality/workflow/prepare',step_payload(snap))
         DocumentFiles(actor,Path(root)/'document-journal',resolve).execute(operation)
         actor.logout()
     current=api.request(f'/quality/documents/{did}/workflow')
     assert current['workflow']['stage']=='approved' and current['workflow']['approved_date']
     assert current['document']['effect_date']==current['workflow']['approved_date']
+    assert current['workflow']['review_due'] == '2026-11-25'
+    assert current['workflow']['approval_due'] == '2026-11-27'
     assert len(current['events'])==4
     QDialog.reject(form);form.deleteLater()
     return True
@@ -56,14 +70,14 @@ def check_recovery(api,window,root):
     form.doc_type.setCurrentIndex(form.doc_type.findData('PO'));form.process_code.setCurrentIndex(form.process_code.findData('RSE'))
     form.title.setText('Reprise fictive');form.folder.setText(r'\\partage-test\documents\controles')
     for role,uid in [('writer',1),('verifier',1),('approver',4)]:
-        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(uid));deadline.setText('25/11/2026')
+        person = form.role_fields[role][0]
+        person.setCurrentIndex(person.findData(uid))
     folder=Path(root)/'recovery-files';folder.mkdir();resolve=lambda path:folder/ntpath.basename(path)
     client=DocumentFiles(api,Path(root)/'recovery-journal',resolve)
     operation=api.request('/quality/workflow/prepare',form.payload());did=client.execute(operation)['id']
     def prepare():
         current=api.request(f'/quality/documents/{did}/workflow')
-        return api.request('/quality/workflow/prepare',dict(kind='advance',word_comments=SCHEME,request_key=str(uuid.uuid4()),document_id=did,
-            version=current['document']['version'],workflow_version=current['workflow']['version']))
+        return api.request('/quality/workflow/prepare',step_payload(current))
     client.execute(prepare());operation=prepare();path=resolve(operation['payload']['destination']);changed=None
     def racing_request(endpoint,data=None):
         nonlocal changed
@@ -103,15 +117,16 @@ def check_comments(api,window,root):
     form.doc_type.setCurrentIndex(form.doc_type.findData('PO'));form.process_code.setCurrentIndex(form.process_code.findData('RSE'))
     form.title.setText('Commentaires fictifs');form.folder.setText(r'\\partage-test\documents\controles')
     for role in ('writer','verifier','approver'):
-        person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(api.user['id']));deadline.setText('25/11/2026')
+        person = form.role_fields[role][0]
+        person.setCurrentIndex(person.findData(api.user['id']))
     folder=Path(root)/'comment-files';folder.mkdir();resolve=lambda path:folder/ntpath.basename(path)
     files=DocumentFiles(api,Path(root)/'comment-journal',resolve)
     operation=api.request('/quality/workflow/prepare',form.payload());did=files.execute(operation)['id']
     path=resolve(operation['payload']['destination'])
     def transition(kind='advance'):
         current=api.request(f'/quality/documents/{did}/workflow')
-        op=api.request('/quality/workflow/prepare',dict(kind=kind,word_comments=SCHEME,request_key=str(uuid.uuid4()),document_id=did,
-            version=current['document']['version'],workflow_version=current['workflow']['version'],comment='Voir commentaire Word' if kind=='correct' else ''))
+        comment = 'Voir commentaire Word' if kind == 'correct' else ''
+        op=api.request('/quality/workflow/prepare',step_payload(current, kind, comment))
         files.execute(op)
     transition();before=path.read_bytes();source=ZipFile(io.BytesIO(before));output=io.BytesIO()
     with ZipFile(output,'w',ZIP_DEFLATED) as target:

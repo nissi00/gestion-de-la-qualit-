@@ -46,7 +46,7 @@ class SpaceForm(Form):
             self.parent_space.setCurrentIndex(max(0,self.parent_space.findData(parent_process['id'])))
         for name, widget in [('Nom', self.title), ('Type', self.kind), ('Nature du projet', self.nature),
                 ('Numéro d’affaire *', self.case_number), ('Début du projet *', self.project_start),
-                ('Famille du processus', self.family), ('Description publique', self.desc),
+                ('Famille du processus', self.family), ('Description publique (facultative)', self.desc),
                 ('Coordinateur', self.owner), ('Rattachement', self.parent_space)]:
             self.form.addRow(name, widget)
         if not supports_details:

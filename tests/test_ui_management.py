@@ -185,8 +185,7 @@ class ManagementUITests(unittest.TestCase):
         w=self.window;w.administration()
         def fill_new():
             dialog=self.app.activeModalWidget();dialog.findChildren(QLineEdit)[0].setText('Espace de contrôle')
-            from PySide6.QtWidgets import QTextEdit
-            dialog.findChildren(QTextEdit)[0].setPlainText('Espace fictif sans données.');dialog.save()
+            dialog.save()
         QTimer.singleShot(0,fill_new);w.new_process();self.events()
         pid=w.pid;self.assertEqual(w.detail['process']['title'],'Espace de contrôle')
         def fill_edit():

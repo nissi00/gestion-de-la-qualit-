@@ -138,6 +138,9 @@ class Handler(BaseHTTPRequestHandler):
                 result={'ok':True}
             elif method=='GET' and path=='/dashboard':
                 result=s.dashboard(token)
+                if self.headers.get('X-TechProcess-Stage-Deadlines') != '1':
+                    # Les anciens tableaux de bord exigent une échéance ISO pour ces lignes.
+                    result['document_actions'] = [item for item in result['document_actions'] if item['due']]
             elif path=='/users':
                 result=s.directory(token) if method=='GET' else s.create_user(token,data)
             elif method=='POST' and (m:=re.fullmatch(r'/users/(\d+)',path)):
@@ -233,6 +236,8 @@ class Client:
 
     def request(self,path,data=None):
         headers={'Content-Type':'application/json'}
+        if path == '/dashboard':
+            headers['X-TechProcess-Stage-Deadlines'] = '1'
         if self.token:
             headers['Authorization']='Bearer '+self.token
         request=Request(self.address+path,data=None if data is None else json.dumps(data).encode(),headers=headers)

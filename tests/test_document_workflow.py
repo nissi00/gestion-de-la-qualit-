@@ -353,6 +353,12 @@ class WorkflowTests(unittest.TestCase):
                         self.assertEqual(len(cells['A12']), 0)
                         self.assertIsNotNone(cells['F12'].find('{'+S+'}f'))
                     cover=ET.fromstring(z.read('xl/worksheets/sheet1.xml'));fields={c.get('r'):''.join(c.itertext()) for c in cover.iter('{'+S+'}c')}
+                    classification = {c.get('r'): c for c in cover.iter('{'+S+'}c')
+                                      if c.get('r') in ('D7', 'F7', 'H7')}
+                    for address, category in (('D7', 'Public'), ('F7', 'Interne'), ('H7', 'Confidentiel')):
+                        cell = classification[address]
+                        self.assertEqual(cell.get('t'), 'b')
+                        self.assertEqual(cell.findtext('{'+S+'}v'), str(int(meta['classification'] == category)))
                     self.assertEqual(fields['B3'],meta['title']);self.assertEqual(fields['I3'],meta['reference']);self.assertEqual(fields['B12'],meta['writer'])
     def test_metadata_changes_and_revision_preserve_written_body_and_old_file(self):
         did=self.create();snapshot=self.store.workflow.snapshot('1',did);old=snapshot['document'];wf=snapshot['workflow'];path=self.resolve(old['location'])

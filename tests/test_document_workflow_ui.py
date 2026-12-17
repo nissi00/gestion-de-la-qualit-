@@ -33,7 +33,8 @@ class WorkflowUITests(unittest.TestCase):
         form.doc_type.setCurrentIndex(form.doc_type.findData('IT'));form.process_code.setCurrentIndex(form.process_code.findData('CON'))
         form.title.setText('Contrôle dimensionnel');form.folder.setText(r'\\test\partage\documents')
         for role,uid in [('writer',2),('verifier',3),('approver',4)]:
-            person,function,deadline,_=form.role_fields[role];person.setCurrentIndex(person.findData(uid));deadline.setText('25/11/2026')
+            person = form.role_fields[role][0]
+            person.setCurrentIndex(person.findData(uid))
     def client(self,api):return DocumentFiles(api,self.root/'journals',self.resolve)
     def create_record(self,legacy=False):
         form=WorkflowForm(self.api,self.host,self.store.quality.snapshot('1',None));self.fill(form)
@@ -53,7 +54,9 @@ class WorkflowUITests(unittest.TestCase):
             open_document(self.api,did,self.host)
             self.assertEqual(opened.call_args.args[1],'edit')
             dialog=WorkflowDialog(self.api,did,self.host)
-            with patch('document_workflow_ui.DocumentFiles',side_effect=self.client),patch.object(QMessageBox,'question',return_value=QMessageBox.Yes):dialog.transition('advance')
+            with (patch('document_workflow_ui.DocumentFiles', side_effect=self.client),
+                  patch('document_workflow_ui.NextDeadlineForm.exec', new=lambda form: (form.save(), form.result())[1])):
+                dialog.transition('advance')
             self.assertEqual(dialog.data['workflow']['stage'],'review')
             self.api.user={'id':3};self.api.token='3'
             open_document(self.api,did,self.host)
@@ -70,7 +73,7 @@ class WorkflowUITests(unittest.TestCase):
         did=self.create_record(legacy=True)
         snap=self.store.workflow.snapshot('2',did)
         op=self.store.workflow.prepare('2',dict(kind='advance',request_key=str(uuid.uuid4()),document_id=did,
-            version=snap['document']['version'],workflow_version=snap['workflow']['version']))
+            version=snap['document']['version'],workflow_version=snap['workflow']['version'],next_due='2026-11-25'))
         self.client(API(self.store,2)).execute(op)
         self.api.user={'id':3};self.api.token='3'
         with patch('document_workflow_ui.DocumentFiles',side_effect=self.client),patch('word_open.open_word') as opened:
@@ -96,8 +99,22 @@ class WorkflowUITests(unittest.TestCase):
         self.api.user={'id':2};self.api.token='2';dialog=WorkflowDialog(self.api,did,self.host)
         from PySide6.QtWidgets import QPushButton
         self.assertTrue(any(b.text()=='Rédaction terminée' for b in dialog.findChildren(QPushButton)))
-        with patch('document_workflow_ui.DocumentFiles',side_effect=self.client),patch.object(QMessageBox,'question',return_value=QMessageBox.Yes):dialog.transition('advance')
-        self.assertTrue(dialog.changed,dialog.error.text());self.assertEqual(self.store.workflow.snapshot('3',did)['workflow']['stage'],'review')
+        from PySide6.QtCore import QDate
+
+        def transmit(form):
+            self.assertTrue(form.deadline.calendarPopup())
+            form.deadline.setDate(QDate(2026, 11, 25))
+            form.save()
+            return form.result()
+
+        with (patch('document_workflow_ui.DocumentFiles', side_effect=self.client),
+              patch('document_workflow_ui.NextDeadlineForm.exec', new=transmit)):
+            dialog.transition('advance')
+        self.assertTrue(dialog.changed,dialog.error.text())
+        workflow = self.store.workflow.snapshot('3', did)['workflow']
+        self.assertEqual(workflow['stage'], 'review')
+        self.assertEqual(workflow['review_due'], '2026-11-25')
+        self.assertEqual(workflow['approval_due'], '')
         dialog.close();form.deleteLater()
     def test_task_context_prefills_writer_and_deliverable_switch_does_not_create_task(self):
         with self.store.connect() as c:
@@ -115,6 +132,8 @@ class WorkflowUITests(unittest.TestCase):
         form=WorkflowForm(self.api,self.host,self.store.quality.snapshot('1',None));self.fill(form)
         self.assertFalse(hasattr(form,'effect_date'))
         self.assertNotIn('effect_date',form.payload())
+        for field in ('writing_due', 'review_due', 'approval_due'):
+            self.assertNotIn(field, form.payload())
         self.assertEqual(form.role_fields['writer'][1].text(),'Technicien')
         for person,function,deadline,_ in form.role_fields.values():
             self.assertTrue(function.isReadOnly())

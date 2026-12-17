@@ -198,7 +198,9 @@ def _xlsx(data, meta, initial=False):
                         if addr not in mapping: continue
                         for child in list(cell.childNodes): cell.removeChild(child)
                         if addr in ('D7','F7','H7'):
-                            if cell.hasAttribute('t'): cell.removeAttribute('t')
+                            # Les cases de la trame affichent une valeur booléenne.
+                            if cell.hasAttribute('t') and cell.getAttribute('t') != 'b':
+                                cell.removeAttribute('t')
                             v = doc.createElementNS(S, 'v'); v.appendChild(doc.createTextNode(vals[addr])); cell.appendChild(v)
                         else:
                             cell.setAttribute('t', 'inlineStr'); inline = doc.createElementNS(S, 'is'); t = doc.createElementNS(S, 't')

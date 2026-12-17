@@ -21,14 +21,18 @@ ses formules utilisent sa feuille Types, sans dépendre d’un classeur externe.
 
 ## Intervenants et dates
 
-Les trois intervenants sont choisis parmi les comptes actifs. Leur fonction et les
-trois échéances sont obligatoires ; les échéances suivent l’ordre rédaction,
-vérification, approbation. Pour CON, SIMU et FAB, les trois comptes sont distincts.
-La date d’effet reste séparée des échéances et des dates de réalisation.
+Les trois intervenants sont choisis parmi les comptes actifs et leur fonction est
+obligatoire. Pour CON, SIMU et FAB, les trois comptes sont distincts.
+Le document est créé sans échéance. La date d’effet reste séparée des échéances et
+des dates de réalisation.
 
-1. Le rédacteur enregistre et ferme le fichier puis choisit **Rédaction terminée**.
-2. Le vérificateur choisit **Valider la vérification** ou **Demander des corrections**.
+1. Le rédacteur enregistre et ferme le fichier, choisit **Rédaction terminée**,
+   fixe l’échéance de vérification et transmet le document.
+2. Le vérificateur choisit **Valider la vérification**, fixe l’échéance
+   d’approbation et transmet le document, ou choisit **Demander des corrections**.
 3. L’approbateur choisit **Approuver** ou **Demander des corrections**.
+
+Une échéance dépassée n’empêche pas de valider l’étape.
 
 Chaque validation renseigne sa date réelle, met à jour le cartouche du fichier et
 enregistre l’intervenant dans l’historique. Une demande de corrections motivée
@@ -37,7 +41,7 @@ précédentes restent dans l’historique. Enregistrer dans Word ou Excel ne val
 pas automatiquement une étape.
 
 **Envoyer un message aux destinataires**, décoché par défaut, active un mail au seul
-intervenant de l’étape qui commence, avec son échéance et le chemin du fichier.
+intervenant de l’étape qui commence, avec le chemin du fichier et son échéance si elle est renseignée.
 La case s’applique aux étapes suivantes. Les modes simulation, test et réel et
 l’agent Outlook existant sont réutilisés. Aucune relance périodique documentaire
 supplémentaire n’est ajoutée.
@@ -149,5 +153,5 @@ Le lot ne réaffecte pas les documents sans espace.
 - Le statut « À réviser » est renommé « En validation », y compris dans les anciennes bases et les imports. Les étapes du circuit restent rédaction, vérification et approbation.
 - La date d’effet est calculée à la mise en vigueur. Dans le circuit, elle correspond à la date réelle d’approbation et est écrite dans la fiche et le fichier. Elle n’est plus saisie dans les formulaires ; la colonne reste visible et en lecture seule. Une nouvelle révision recommence avec une date vide. Les dates historiques importées ou déjà enregistrées sont conservées.
 - Administration → Comptes possède un champ et une colonne Fonction. Les comptes existants gardent leurs identifiants et reçoivent initialement une fonction vide, à compléter par l’administrateur. Un nouveau document reprend les fonctions des comptes sélectionnés. Les fonctions déjà enregistrées avec un document restent conservées ; une nouvelle révision reprend les fonctions actuelles.
-- Les trois échéances de rédaction, vérification et approbation restent obligatoires.
+- Les échéances de vérification et d’approbation sont fixées à la transmission. Les échéances déjà enregistrées sont proposées dans le calendrier lorsqu’une étape est transmise.
 - Les changements nécessitent la mise à jour du serveur et du client. Un client connecté à un ancien serveur garde les anciennes saisies jusqu’à cette mise à jour.

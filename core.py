@@ -419,7 +419,7 @@ class Store:
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
             u=self.user(c,token)
-            title,kind,desc=text(data,'title',160),text(data,'kind',40),text(data,'description',2000)
+            title,kind,desc=text(data,'title',160),text(data,'kind',40),text(data,'description',2000,required=False)
             if kind not in ('Projet','Processus qualité','Sous-processus'):
                 raise Error('Type invalide.')
             extra=validate_space_fields(data,kind)
@@ -449,7 +449,7 @@ class Store:
             u=self.user(c,token)
             old,_=self.access(c,u,pid,True)
             merged={**old,**data}
-            title,kind,desc=text(merged,'title',160),text(merged,'kind',40),text(merged,'description',2000)
+            title,kind,desc=text(merged,'title',160),text(merged,'kind',40),text(merged,'description',2000,required=False)
             if kind not in ('Projet','Processus qualité','Sous-processus'):
                 raise Error('Type invalide.')
             # Une ancienne interface qui omet les nouveaux champs conserve leurs valeurs.

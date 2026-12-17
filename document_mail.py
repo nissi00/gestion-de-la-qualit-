@@ -9,9 +9,11 @@ from document_workflow import DUE, LABELS
 
 def payload(doc, wf, person, mode):
     subject = f"{'[TEST] ' if mode=='test' else ''}[Tech Process] {LABELS[wf['stage']]} — {doc['reference']}"
+    due = wf[DUE[wf['stage']]]
+    deadline = f"Échéance : {due}\n" if due else ''
     body = (f"Bonjour {person['name']},\n\nAction attendue : {LABELS[wf['stage']]}\n"
             f"Document : {doc['reference']} — {doc['title']}\nIndice : {doc['indice']}\n"
-            f"Échéance : {wf[DUE[wf['stage']]]}\nFichier partagé : {doc['location']}\n\n"
+            f"{deadline}Fichier partagé : {doc['location']}\n\n"
             'Ouvrez Tech Process, puis « Mon activité » pour traiter cette étape. '
             'Après avoir enregistré et fermé le fichier, confirmez la fin de votre étape dans l’application.')
     if mode=='test': body=f"MODE TEST — destinataire prévu : {person['email']}\n\n"+body

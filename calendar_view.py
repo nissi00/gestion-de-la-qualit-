@@ -409,7 +409,8 @@ class CalendarPlanner(QWidget):
         apply_button = QPushButton('Appliquer')
         apply_button.clicked.connect(lambda: self.apply_range())
         dates.addWidget(apply_button)
-        dates.addWidget(QLabel('Vue'))
+        if not weekly_only:
+            dates.addWidget(QLabel('Vue'))
         self.mode_box = QComboBox()
         self.mode_box.addItems(('Semaine',) if weekly_only else SCALES)
         self.mode_box.setVisible(not weekly_only)

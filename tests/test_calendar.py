@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
     from PySide6.QtCore import QDate, QPoint, Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QLabel
     from calendar_view import CalendarPlanner, MAX_DAYS, SCALES, add_months, validate_range
     QT_AVAILABLE = True
 except ModuleNotFoundError as exc:
@@ -43,8 +43,8 @@ class CalendarTests(unittest.TestCase):
             window.deleteLater()
         self.app.processEvents()
 
-    def planner(self, tasks=(), today=date(2026, 11, 20), show=True):
-        planner = CalendarPlanner(tasks, today=today)
+    def planner(self, tasks=(), today=date(2026, 11, 20), show=True, weekly_only=False):
+        planner = CalendarPlanner(tasks, today=today, weekly_only=weekly_only)
         self.windows.append(planner)
         planner.resize(980, 630)
         if show:
@@ -59,6 +59,15 @@ class CalendarTests(unittest.TestCase):
         self.assertGreaterEqual(x, planner.view.LEFT)
         self.assertLess(x, planner.view.viewport().width())
         self.assertEqual(planner.mode_box.currentText(), 'Jour')
+
+    def test_weekly_only_hides_view_label_and_selector(self):
+        weekly = self.planner(weekly_only=True)
+        standard = self.planner()
+        self.assertEqual(weekly.mode_box.currentText(), 'Semaine')
+        self.assertTrue(weekly.mode_box.isHidden())
+        self.assertNotIn('Vue', [label.text() for label in weekly.filters_bar.findChildren(QLabel)])
+        self.assertTrue(standard.mode_box.isVisible())
+        self.assertIn('Vue', [label.text() for label in standard.filters_bar.findChildren(QLabel)])
 
     def test_today_button_uses_current_day_but_preserves_injected_date(self):
         class MovingDate(date):

@@ -148,10 +148,18 @@ est attribuée aux anciennes fiches NTE ; l’ancienne référence reste réserv
 consignée dans l’historique. Leurs fichiers physiques ne sont pas renommés.
 Le lot ne réaffecte pas les documents sans espace.
 
+### Commentaires dans Excel
+
+Le classeur est protégé à la transmission. En vérification et en approbation,
+l’intervenant actif l’ouvre dans Excel pour ajouter ses commentaires. Les
+cellules, formules, objets et la structure restent protégés. Demander des
+corrections redonne au rédacteur l’accès au contenu. Tech Process vérifie le
+contenu du classeur avant de valider l’étape.
+
 ## Métadonnées documentaires
 
 - Le statut « À réviser » est renommé « En validation », y compris dans les anciennes bases et les imports. Les étapes du circuit restent rédaction, vérification et approbation.
-- La date d’effet est calculée à la mise en vigueur. Dans le circuit, elle correspond à la date réelle d’approbation et est écrite dans la fiche et le fichier. Elle n’est plus saisie dans les formulaires ; la colonne reste visible et en lecture seule. Une nouvelle révision recommence avec une date vide. Les dates historiques importées ou déjà enregistrées sont conservées.
+- La date d’effet est la date d’entrée dans le statut courant. Le circuit la renseigne à la création, à chaque transmission, au retour en rédaction et à l’approbation. Pour les fiches existantes, les dates manquantes sont reprises lorsqu’un événement correspondant est disponible. La prochaine revue part de la date d’entrée en vigueur, selon la périodicité de la fiche.
 - Administration → Comptes possède un champ et une colonne Fonction. Les comptes existants gardent leurs identifiants et reçoivent initialement une fonction vide, à compléter par l’administrateur. Un nouveau document reprend les fonctions des comptes sélectionnés. Les fonctions déjà enregistrées avec un document restent conservées ; une nouvelle révision reprend les fonctions actuelles.
 - Les échéances de vérification et d’approbation sont fixées à la transmission. Les échéances déjà enregistrées sont proposées dans le calendrier lorsqu’une étape est transmise.
 - Les changements nécessitent la mise à jour du serveur et du client. Un client connecté à un ancien serveur garde les anciennes saisies jusqu’à cette mise à jour.

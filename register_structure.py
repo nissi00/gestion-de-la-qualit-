@@ -289,6 +289,52 @@ class RegisterStore:
             self.store.audit(c, user['id'], pid, 'Structure du registre qualité modifiée')
             return dict(ok=True, version=old['version'] + 1)
 
+    def delete_sheet(self, token, pid, sid, data):
+        with self.store.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            user, _, _ = self._access(c, token, pid, write=True, manage=True)
+            layout = self._layout(c, pid)
+            self._version(data, layout['version'])
+            sheet = next((item for item in layout['sheets'] if item['id'] == sid), None)
+            if sheet is None:
+                raise Error('Feuille introuvable.', 404)
+            if sheet['kind'] != 'table':
+                raise Error('Les onglets intégrés ne peuvent pas être supprimés.', 403)
+            remaining = [item for item in layout['sheets'] if item['id'] != sid]
+            for item in remaining:
+                for column in item['columns']:
+                    rules = [column, *column.get('rules', {}).values()]
+                    if any((rule.get('source') or {}).get('sheet') == sid for rule in rules):
+                        raise Error(
+                            f'La colonne « {column["label"]} » de « {item["name"]} » utilise cette feuille. '
+                            'Retirez cette liaison avant de supprimer la feuille.', 409
+                        )
+            c.execute('DELETE FROM register_rows WHERE pid IS ? AND sheet_id=?', (pid, sid))
+            c.execute('DELETE FROM register_changes WHERE pid IS ? AND sheet_id=?', (pid, sid))
+            for change in c.execute(
+                "SELECT id,old_json,new_json FROM register_changes WHERE pid IS ? "
+                "AND action IN ('Structure modifiée','Classeur importé','Import comparatif')", (pid,)
+            ).fetchall():
+                original = [json.loads(change[key]) for key in ('old_json', 'new_json')]
+                updated = []
+                for value in original:
+                    if isinstance(value, list):
+                        value = [item for item in value if item.get('id') != sid]
+                    elif isinstance(value, dict):
+                        value = {**value, **{
+                            key: [item for item in value[key] if item.get('sheet_id', item.get('id')) != sid]
+                            for key in ('layout', 'sheets', 'rows') if key in value
+                        }}
+                    updated.append(value)
+                if updated != original:
+                    c.execute('UPDATE register_changes SET old_json=?,new_json=? WHERE id=?',
+                              (*[json.dumps(value, ensure_ascii=False) for value in updated], change['id']))
+            version = layout['version'] + 1
+            self._write_layout(c, pid, version, remaining)
+            self._log(c, user, pid, 'Feuille supprimée', sid=sid, old=sheet['name'])
+            self.store.audit(c, user['id'], pid, f'Feuille supprimée : {sheet["name"]}')
+            return dict(ok=True, version=version)
+
     def import_workbook(self, token, pid, data):
         with self.store.connect() as c:
             c.execute('BEGIN IMMEDIATE')

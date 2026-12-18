@@ -151,6 +151,38 @@ class ManagementUITests(unittest.TestCase):
         _,text=pdf_contents(output);self.assertIn('01/01/2026',text);self.assertIn('31/12/2027',text)
         self.assertNotIn('01/01/2025',text)
 
+    def test_existing_client_project_exports_weekly_with_reference_and_public_fields(self):
+        from pdf_check import pdf_contents
+        pid = self.api.request('/processes', dict(title='Planning d’étude', kind='Projet',
+            project_type='Client', case_number='AFF-42', project_start='2026-12-01'))['id']
+        task = dict(pid=pid, title='Essais', assignee=1, start='2026-12-07', end='2026-12-10', status='En cours',
+                    progress=50, equipment='Canne de mesure', actors='TS / CEA', planning_marker='LDP')
+        tid = self.api.request('/tasks', task)['id']
+        saved = self.api.request(f'/processes/{pid}')['tasks'][0]
+        self.api.request(f'/processes/{pid}/planning-baseline', {'dates': {str(tid): dict(
+            version=saved['version'], start='2026-12-01', end='2026-12-08')}})
+        self.api.request(f'/tasks/{tid}', dict(task, version=saved['version'], end='2026-12-22'))
+        self.window.open_process(pid)
+        self.window.gantt.set_range(date(2026,12,1), date(2026,12,31), mode='Jour')
+        self.assertEqual(self.window.gantt.mode_box.currentText(), 'Semaine')
+        output = Path(self.tmp.name)/'client.pdf'
+
+        def fill(dialog):
+            dialog.client_fields['author'].setText('Camille Martin')
+            dialog.client_fields['revision'].setText('B')
+            dialog.client_fields['remark'].setText('Fabrication validée')
+            dialog.save()
+            return dialog.result()
+
+        with patch('ui.QFileDialog.getSaveFileName', return_value=(str(output),'PDF')), \
+                patch.object(QMessageBox,'information'), patch('client_export_ui.ClientExportForm.exec', new=fill):
+            self.window.export_planning_pdf()
+        _, text = pdf_contents(output)
+        for value in ('AFF-42', 'S50', 'Équipements concernés', 'Canne de mesure', 'TS / CEA',
+                      'Camille Martin', 'Indice : B', 'Fabrication validée', 'Planning initial validé'):
+            self.assertIn(value, text)
+        self.assertEqual(self.api.request(f'/processes/{pid}')['planning_baseline'][str(tid)], ['2026-12-01','2026-12-08'])
+
     def test_shared_logo_is_saved_from_admin_and_loaded_for_export(self):
         from PySide6.QtGui import QImage,QColor
         from branding_ui import normalize_logo

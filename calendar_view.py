@@ -372,9 +372,10 @@ class CalendarPlanner(QWidget):
     edit = Signal(int)
     range_changed = Signal()
 
-    def __init__(self, tasks, parent=None, today=None):
+    def __init__(self, tasks, parent=None, today=None, weekly_only=False):
         super().__init__(parent)
         self.tasks = list(tasks)
+        self.weekly_only = weekly_only
         self._today_injected = today is not None
         self._today = today or date.today()
         self._revision = 0
@@ -410,7 +411,8 @@ class CalendarPlanner(QWidget):
         dates.addWidget(apply_button)
         dates.addWidget(QLabel('Vue'))
         self.mode_box = QComboBox()
-        self.mode_box.addItems(SCALES)
+        self.mode_box.addItems(('Semaine',) if weekly_only else SCALES)
+        self.mode_box.setVisible(not weekly_only)
         dates.addWidget(self.mode_box)
         dates.addStretch()
         layout.addWidget(self.filters_bar)
@@ -478,7 +480,7 @@ class CalendarPlanner(QWidget):
 
     def set_range(self, start, end, mode=None, center=None):
         start, end = validate_range(start, end)
-        mode = mode or self.mode_box.currentText()
+        mode = 'Semaine' if self.weekly_only else mode or self.mode_box.currentText()
         if mode not in SCALES:
             raise ValueError('Choisissez la vue Jour, Semaine ou Mois.')
         self._revision += 1

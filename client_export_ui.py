@@ -1,6 +1,8 @@
 """Repères facultatifs du PDF client, indépendants des données du planning."""
 from PySide6.QtCore import QDate, Qt
-from PySide6.QtWidgets import QDateEdit, QDialogButtonBox, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem
+from PySide6.QtWidgets import QDateEdit, QDialogButtonBox, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QCheckBox, QHeaderView
+
+from dataclasses import replace
 
 from client_planning_pdf import parse_options
 from core import Error
@@ -8,11 +10,19 @@ from widgets import Form, button
 
 
 class ClientExportForm(Form):
-    def __init__(self, start, end, parent=None, previous=None):
-        super().__init__('Planning PDF client',
+    def __init__(self, start, end, parent=None, previous=None, client=False):
+        super().__init__('Planning PDF client' if client else 'Export du planning PDF',
                          f'Période : {start:%d/%m/%Y} - {end:%d/%m/%Y}. Calendrier par mois et semaines.', parent)
         self.start, self.end = start, end
         previous = previous or {}
+        self.client_fields = {}
+        if client:
+            for key, title, size in [('author', 'Rédacteur du planning', 100),
+                                     ('revision', 'Indice', 20), ('remark', 'Remarque', 300)]:
+                field = QLineEdit(previous.get(key, ''))
+                field.setMaxLength(size)
+                self.form.addRow(title, field)
+                self.client_fields[key] = field
         self.delivery = QLineEdit(previous.get('delivery', ''))
         self.delivery.setPlaceholderText('jj/mm/aaaa - facultatif')
         self.form.addRow('Date de livraison', self.delivery)
@@ -75,5 +85,48 @@ class ClientExportForm(Form):
         except Error as error:
             self.report_error(error)
             return
-        self.values = dict(delivery=self.delivery.text(), vacations=vacations)
+        details = {key: field.text().strip() for key, field in self.client_fields.items()}
+        self.options = replace(self.options, **details)
+        self.values = dict(delivery=self.delivery.text(), vacations=vacations, **details)
+        self.accept()
+
+class PlanningBaselineForm(Form):
+    def __init__(self, api, process, tasks, parent=None):
+        super().__init__('Figer le planning initial',
+                         'Sélectionnez les tâches et saisissez les dates du planning initial validé.', parent)
+        self.api = api
+        self.pid = process['id']
+        self.entries = []
+        dates = QTableWidget(len(tasks), 4, self)
+        dates.setHorizontalHeaderLabels(['Inclure', 'Tâche', 'Début initial', 'Fin initiale'])
+        dates.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        for row, task in enumerate(tasks):
+            include = QCheckBox()
+            include.setChecked(True)
+            dates.setCellWidget(row, 0, include)
+            name = QTableWidgetItem(task['title'])
+            name.setFlags(name.flags() & ~Qt.ItemIsEditable)
+            dates.setItem(row, 1, name)
+            fields = []
+            for column, key in [(2, 'start'), (3, 'end')]:
+                field = QDateEdit(QDate.fromString(task[key], 'yyyy-MM-dd'))
+                field.setDateRange(QDate(2000, 1, 1), QDate(2100, 12, 31))
+                field.setCalendarPopup(True)
+                field.setDisplayFormat('dd/MM/yyyy')
+                dates.setCellWidget(row, column, field)
+                fields.append(field)
+            self.entries.append((task, include, *fields))
+        self.form.addRow(dates)
+        self.buttons.button(QDialogButtonBox.Save).setText('Figer le planning initial')
+        self.resize(800, 580)
+
+    def save(self):
+        dates = {str(task['id']): dict(version=task['version'], start=first.date().toString('yyyy-MM-dd'),
+                                     end=last.date().toString('yyyy-MM-dd'))
+                 for task, include, first, last in self.entries if include.isChecked()}
+        try:
+            self.api.request(f'/processes/{self.pid}/planning-baseline', {'dates': dates})
+        except Error as error:
+            self.report_error(error)
+            return
         self.accept()

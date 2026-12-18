@@ -164,6 +164,8 @@ def _word(data, meta):
 
 
 def _xlsx(data, meta, initial=False):
+    from excel_review import ANNOTATION, set_protection
+
     vals = values(meta); source = ZipFile(io.BytesIO(data)); out = io.BytesIO()
     cover = {'B1':'process_label','B3':'title','I3':'reference','I4':'indice',
              'B12':'writer','E12':'verifier','H12':'approver',
@@ -177,6 +179,9 @@ def _xlsx(data, meta, initial=False):
         for item in source.infolist():
             if item.filename.startswith('xl/externalLinks/'): continue
             raw = source.read(item.filename)
+            if ANNOTATION(item.filename):
+                target.writestr(item, raw)
+                continue
             if item.filename.endswith('.xml') or item.filename.endswith('.rels'):
                 doc = minidom.parseString(raw)
                 if item.filename in ('xl/_rels/workbook.xml.rels','[Content_Types].xml'):
@@ -213,6 +218,8 @@ def _xlsx(data, meta, initial=False):
                     for cell in doc.getElementsByTagNameNS(S, 'c'):
                         if cell.getElementsByTagNameNS(S,'f'):
                             for cached in list(cell.getElementsByTagNameNS(S,'v')):cell.removeChild(cached)
+                if meta.get('excel_protection'):
+                    set_protection(doc, item.filename, meta['stage'] != 'writing')
                 for header in doc.getElementsByTagNameNS(S, 'oddHeader'):
                     if header.firstChild:
                         title = str(meta.get('title','')).replace('&','&&')

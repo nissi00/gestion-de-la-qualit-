@@ -82,6 +82,9 @@ class Store:
                 subject TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,dedup TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'Simulé');
               CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,uid INTEGER REFERENCES users(id),pid INTEGER REFERENCES processes(id),
                 action TEXT NOT NULL,created TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS planning_baselines(
+                pid INTEGER PRIMARY KEY REFERENCES processes(id) ON DELETE CASCADE,
+                dates TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS branding(id INTEGER PRIMARY KEY CHECK(id=1),name TEXT NOT NULL,
                 content TEXT NOT NULL,version INTEGER NOT NULL);
             ''')
@@ -92,7 +95,9 @@ class Store:
                 'processes': {'archived': 'INTEGER NOT NULL DEFAULT 0', 'archive_root': 'INTEGER',
                               'project_type': "TEXT NOT NULL DEFAULT 'Interne'", 'case_number': "TEXT NOT NULL DEFAULT ''",
                               'project_start': "TEXT NOT NULL DEFAULT ''", 'process_family': "TEXT NOT NULL DEFAULT ''"},
-                'tasks': {'archived': 'INTEGER NOT NULL DEFAULT 0', 'reminder_interval_days': 'INTEGER NOT NULL DEFAULT 1'},
+                'tasks': {'archived': 'INTEGER NOT NULL DEFAULT 0', 'reminder_interval_days': 'INTEGER NOT NULL DEFAULT 1',
+                          'equipment': "TEXT NOT NULL DEFAULT ''", 'actors': "TEXT NOT NULL DEFAULT ''",
+                          'planning_marker': "TEXT NOT NULL DEFAULT ''"},
             }.items():
                 existing = {row['name'] for row in c.execute(f'PRAGMA table_info({table})')}
                 for name, definition in columns.items():
@@ -304,7 +309,8 @@ class Store:
                     JOIN tasks t ON t.id=co.tid WHERE t.pid=?'''+task_filter+' ORDER BY co.id DESC',(pid,))]
             audit=[dict(r) for r in c.execute('''SELECT a.action,a.created,COALESCE(u.name,'Système') AS author FROM audit a LEFT JOIN users u ON u.id=a.uid
                     WHERE a.pid=? ORDER BY a.id DESC LIMIT 100''',(pid,))]
-            return dict(process=p,manager=bool(manager and not p['archived']),can_manage=bool(manager),can_write=self.can_write(c,u,p) and not p['archived'],members=members,tasks=tasks,documents=docs,registry_documents=registry_docs,comments=comments,audit=audit)
+            baseline = c.execute('SELECT dates FROM planning_baselines WHERE pid=?', (pid,)).fetchone()
+            return dict(planning_baseline=json.loads(baseline['dates']) if baseline else {}, process=p,manager=bool(manager and not p['archived']),can_manage=bool(manager),can_write=self.can_write(c,u,p) and not p['archived'],members=members,tasks=tasks,documents=docs,registry_documents=registry_docs,comments=comments,audit=audit)
 
     def directory(self,token):
         with self.connect() as c:
@@ -593,6 +599,36 @@ class Store:
             self.audit(c,u['id'],pid,'Mise à jour des membres autorisés')
             return {'ok':True}
 
+    def freeze_planning(self, token, pid, data):
+        with self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            user = self.user(c, token)
+            process, _ = self.access(c, user, pid, manage=True, write=True)
+            if process['kind'] != 'Projet' or process['project_type'] != 'Client':
+                raise Error('Le planning initial est réservé aux projets clients.')
+            if c.execute('SELECT 1 FROM planning_baselines WHERE pid=?', (pid,)).fetchone():
+                raise Error('Le planning initial est déjà enregistré.', 409)
+            tasks = {str(row['id']): row['version'] for row in c.execute(
+                "SELECT id,version FROM tasks WHERE pid=? AND archived=0 AND status<>'Annulée'", (pid,)
+            )}
+            proposed = data.get('dates')
+            if not isinstance(proposed, dict) or not proposed or set(proposed) - set(tasks):
+                raise Error('Sélectionnez les tâches qui figuraient au planning initial.')
+            dates = {}
+            for tid, fields in proposed.items():
+                if not isinstance(fields, dict) or fields.get('version') != tasks[tid]:
+                    raise Error('Une tâche a changé. Actualisez avant de figer le planning.', 409)
+                try:
+                    first, last = date.fromisoformat(fields['start']), date.fromisoformat(fields['end'])
+                    if not 2000 <= first.year <= last.year <= 2100 or first > last:
+                        raise ValueError()
+                except (KeyError, ValueError, TypeError):
+                    raise Error('Les dates du planning initial doivent être valides et dans l’ordre.') from None
+                dates[tid] = (first.isoformat(), last.isoformat())
+            c.execute('INSERT INTO planning_baselines(pid,dates) VALUES(?,?)', (pid,json.dumps(dates)))
+            self.audit(c, user['id'], pid, 'Planning initial figé')
+            return {'ok': True}
+
     def save_task(self,token,data,tid=None):
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
@@ -667,15 +703,24 @@ class Store:
                         raise Error('Le livrable documentaire doit être approuvé avant de terminer cette tâche.',409)
             if required and status=='Terminée' and (not tid or not self._available_documents(c,tid)):
                 raise Error('Associez le document attendu et renseignez son fichier partagé avant de terminer cette tâche.')
-            values=(title,str(data.get('description',''))[:5000],assignee,str(start),str(end),status,progress,required,pred,reminder,interval)
+            supplied = ('equipment', 'actors', 'planning_marker')
+            planning = {key: (old[key] if old else '') for key in supplied}
+            process = c.execute('SELECT kind,project_type FROM processes WHERE id=?', (pid,)).fetchone()
+            if process['kind'] == 'Projet' and process['project_type'] == 'Client':
+                for key in supplied:
+                    if key in data:
+                        planning[key] = text(data, key, 200, required=False)
+                if planning['planning_marker'] not in ('', 'LDP', 'PA'):
+                    raise Error('Choisissez un repère de planning valide.')
+            values=(title,str(data.get('description',''))[:5000],assignee,str(start),str(end),status,progress,required,pred,reminder,interval,*planning.values())
             if tid:
                 cur=c.execute('''UPDATE tasks SET title=?,description=?,assignee=?,start=?,end=?,status=?,progress=?,required_doc=?,
-                    predecessor=?,reminder_days=?,reminder_interval_days=?,version=version+1 WHERE id=? AND version=?''',(*values,tid,old['version']))
+                    predecessor=?,reminder_days=?,reminder_interval_days=?,equipment=?,actors=?,planning_marker=?,version=version+1 WHERE id=? AND version=?''',(*values,tid,old['version']))
                 if not cur.rowcount:
                     raise Error('La tâche a changé ; actualisez.',409)
             else:
-                tid=c.execute('''INSERT INTO tasks(title,description,assignee,start,end,status,progress,required_doc,predecessor,reminder_days,reminder_interval_days,pid)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',(*values,pid)).lastrowid
+                tid=c.execute('''INSERT INTO tasks(title,description,assignee,start,end,status,progress,required_doc,predecessor,reminder_days,reminder_interval_days,equipment,actors,planning_marker,pid)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(*values,pid)).lastrowid
                 if alert_now:
                     from task_mail import queue_creation
                     queue_creation(self,c,tid)

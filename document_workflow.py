@@ -4,19 +4,21 @@ import json
 import ntpath
 import re
 import uuid
-from datetime import date
+from datetime import date, datetime
 from core import Error, stamp
 from quality import FIELDS, _date, _string, _reference, _integer
 from document_generation import FORMATS, filename
 from shared_files import shared_folder
 from word_review import SCHEME
+from excel_review import LEGACY_SCHEME as EXCEL_LEGACY_SCHEME
+from excel_review import SCHEME as EXCEL_SCHEME, SCHEMES as EXCEL_SCHEMES
 
 ROLES = ('writer', 'verifier', 'approver')
 STAGES = ('writing', 'review', 'approval', 'approved')
 LABELS = dict(writing='Rédaction', review='Vérification', approval='Approbation', approved='Approuvé')
 DATES = dict(writing='written_date', review='verified_date', approval='approved_date')
 DUE = dict(writing='writing_due', review='review_due', approval='approval_due')
-STATUS = dict(writing='En rédaction', review='En rédaction', approval='En approbation', approved='En vigueur')
+STATUS = dict(writing='En rédaction', review='En vérification', approval='En approbation', approved='En vigueur')
 
 
 class DocumentWorkflow:
@@ -32,8 +34,11 @@ class DocumentWorkflow:
                 created TEXT NOT NULL,updated TEXT NOT NULL,UNIQUE(uid,request_key));
                 CREATE TABLE IF NOT EXISTS document_events(id INTEGER PRIMARY KEY,did INTEGER NOT NULL REFERENCES quality_documents(id),
                 uid INTEGER REFERENCES users(id),action TEXT NOT NULL,comment TEXT NOT NULL,created TEXT NOT NULL,snapshot TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS document_operations_document ON document_operations(did,state);
+                CREATE INDEX IF NOT EXISTS document_events_document ON document_events(did,id);
                 CREATE TABLE IF NOT EXISTS document_notifications(id INTEGER PRIMARY KEY,did INTEGER REFERENCES quality_documents(id),
                 serial INTEGER NOT NULL,mode TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL,UNIQUE(did,serial));''')
+            c.execute('BEGIN IMMEDIATE')
             # NTE devient REG une seule fois, y compris dans les catalogues importés.
             if not c.execute("SELECT 1 FROM document_settings WHERE key='nte_to_reg_v1'").fetchone():
                 for row in c.execute('SELECT * FROM quality_documents WHERE doc_type=? ORDER BY id', ('NTE',)).fetchall():
@@ -52,11 +57,50 @@ class DocumentWorkflow:
                         c.execute('UPDATE quality_settings SET data=? WHERE pid IS ?', (json.dumps(settings,ensure_ascii=False),row['pid']))
                 c.execute("INSERT INTO document_settings VALUES('nte_to_reg_v1','1')")
 
+            self._backfill_effect_dates(c)
+
+    @staticmethod
+    def _effect_date(c, document, workflow):
+        stage = workflow['stage']
+        if stage == 'approved':
+            return document['effect_date'] or workflow.get('approved_date', '')
+        if stage == 'review':
+            return workflow.get('written_date', '')
+        if stage == 'approval':
+            return workflow.get('verified_date', '')
+        # Une révision ou une demande de corrections ouvre un nouveau cycle de rédaction.
+        for event in c.execute(
+            "SELECT created,snapshot FROM document_events WHERE did=? "
+            "AND action IN ('create : Rédaction','edit : Rédaction','revise : Rédaction','correct : Rédaction') "
+            "ORDER BY id", (document['id'],)
+        ):
+            if json.loads(event['snapshot']).get('cycle') == workflow['cycle']:
+                return datetime.fromisoformat(event['created']).astimezone().date().isoformat()
+        if workflow['cycle'] == 1:
+            return datetime.fromisoformat(document['created_at']).astimezone().date().isoformat()
+        return ''
+
+    def _backfill_effect_dates(self, c):
+        rows = c.execute(
+            "SELECT d.*,w.data AS workflow_data FROM quality_documents d "
+            "JOIN document_workflows w ON w.did=d.id WHERE NOT EXISTS ("
+            "SELECT 1 FROM document_operations o WHERE o.did=d.id AND o.state IN ('prepared','intent','canceling'))"
+        ).fetchall()
+        for row in rows:
+            workflow = json.loads(row['workflow_data'])
+            status = STATUS[workflow['stage']]
+            effect_date = row['effect_date'] or self._effect_date(c, row, workflow)
+            if (row['status'], row['effect_date']) != (status, effect_date):
+                c.execute(
+                    'UPDATE quality_documents SET status=?,effect_date=?,version=version+1 WHERE id=?',
+                    (status, effect_date, row['id'])
+                )
+
     def options(self, token):
         with self.store.connect() as c:
             user = self.store.user(c, token)
             return dict(users=[dict(r) for r in c.execute('SELECT id,name,email,job_title FROM users WHERE active=1 ORDER BY name')],
-                        formats=FORMATS,user_id=user['id'],word_comments=SCHEME,account_functions=True,
+                        formats=FORMATS,user_id=user['id'],word_comments=SCHEME,excel_comments=EXCEL_SCHEME,account_functions=True,
                         automatic_effect_date=True,stage_deadlines=True)
 
     @staticmethod
@@ -83,7 +127,7 @@ class DocumentWorkflow:
             wf = self.load(c,did)
             if not wf: raise Error('Cette fiche est antérieure au circuit documentaire.',409)
             events = [dict(r) for r in c.execute('SELECT e.id,e.action,e.comment,e.created,u.name AS actor FROM document_events e LEFT JOIN users u ON u.id=e.uid WHERE e.did=? ORDER BY e.id DESC',(did,))]
-            return dict(document=doc,workflow=wf,events=events,word_comments=SCHEME,stage_deadlines=True,
+            return dict(document=doc,workflow=wf,events=events,word_comments=SCHEME,excel_comments=EXCEL_SCHEME,stage_deadlines=True,
                         can_act=self.actor(wf)==user['id'] and self.available(c,doc,wf))
 
     def pending(self, token):
@@ -154,8 +198,9 @@ class DocumentWorkflow:
                 meta = dict(old); wf = dict(oldwf); stage = wf['stage']
                 if stage=='approved': raise Error('Le document est déjà approuvé.',409)
                 if kind == 'protect':
-                    if stage not in ('review','approval') or wf['format'] != 'docx' or comments != SCHEME:
-                        raise Error('Le mode commentaires est réservé à la vérification et à l’approbation Word.')
+                    supported = wf['format'] == 'xlsx' or (wf['format'] == 'docx' and comments == SCHEME)
+                    if stage not in ('review','approval') or not supported:
+                        raise Error('Le mode commentaires est réservé à la vérification et à l’approbation.')
                     comment = ''
                 elif kind=='correct':
                     if stage=='writing': raise Error('La rédaction est déjà active.')
@@ -216,21 +261,31 @@ class DocumentWorkflow:
                 wf['revision_sequence']=(oldwf or {}).get('revision_sequence',1)+(1 if kind=='revise' else 0)
             meta['status'] = STATUS[wf['stage']]
             # La date est fixée dans le même payload que le fichier ; une reprise la conserve.
-            meta['effect_date'] = ((old['effect_date'] if oldwf and oldwf['stage']=='approved' else wf['approved_date'])
-                                   if wf['stage']=='approved' else '')
+            if oldwf and oldwf['stage'] == wf['stage'] and oldwf['cycle'] == wf['cycle']:
+                meta['effect_date'] = old['effect_date'] or self._effect_date(c, old, oldwf)
+            else:
+                meta['effect_date'] = date.today().isoformat()
+                if wf['stage'] != 'writing':
+                    meta['effect_date'] = self._effect_date(c, {'effect_date': ''}, wf)
             use_comments = comments == SCHEME and wf['format'] == 'docx'
+            use_excel = wf['format'] == 'xlsx' and (
+                wf['stage'] != 'writing' or (oldwf or {}).get('content_scheme') in EXCEL_SCHEMES
+            )
             process = next((r['label'] for r in q._get_settings(c,None)['catalogs']['processes'] if r['code']==meta['process_code']),meta['process_code'])
             meta.update({k:v for k,v in wf.items() if k not in ('version',)})
             meta.update(process_label=process,revision_description=wf.get('revision_description','Création initiale'),operation_kind=kind)
             meta['word_comments'] = use_comments
+            meta['excel_protection'] = use_excel
             folder = shared_folder(data.get('folder',ntpath.dirname(old['location']) if old else ''))
             try: destination = ntpath.join(folder,filename(meta))
             except ValueError as error: raise Error(str(error))
             if kind in ('advance','correct','protect'): destination = old['location']
             meta['location'] = destination
             payload = dict(kind=kind,meta=meta,workflow=wf,old=old,old_workflow=oldwf,
-                           source=old['location'] if old else '',destination=destination,comment=comment,word_comments=use_comments,
+                           source=old['location'] if old else '',destination=destination,comment=comment,word_comments=use_comments,excel_comments=use_excel,
                            register_data={k:data[k] for k in ('layout_version','register_values') if k in data})
+            if use_excel:
+                payload['excel_scheme'] = EXCEL_SCHEME
             ident = str(uuid.uuid4()); now = stamp()
             c.execute('INSERT INTO document_operations(id,uid,did,request_key,payload,created,updated) VALUES(?,?,?,?,?,?,?)',
                       (ident,u['id'],old['id'] if old else None,key,json.dumps(payload,ensure_ascii=False),now,now))
@@ -255,15 +310,23 @@ class DocumentWorkflow:
                 if not isinstance(before,str) or not isinstance(after,str) or not re.fullmatch('[0-9a-f]{64}',after) or (before and not re.fullmatch('[0-9a-f]{64}',before)):
                     raise Error('Empreintes de fichier invalides.')
                 if bool(before) != bool(old): raise Error('Le fichier source est requis pour cette opération.')
-                content = data.get('word_content')
-                if p.get('word_comments'):
+                scheme = SCHEME if p.get('word_comments') else ''
+                if p.get('excel_comments'):
+                    scheme = p.get('excel_scheme', EXCEL_LEGACY_SCHEME)
+                if scheme:
+                    office = 'Word' if scheme == SCHEME else 'Excel'
+                    content = data.get(office.lower() + '_content')
                     valid_digest = lambda value: isinstance(value,str) and re.fullmatch('[0-9a-f]{64}',value)
-                    if not isinstance(content,dict) or content.get('scheme') != SCHEME or not valid_digest(content.get('after')) or (old and not valid_digest(content.get('before'))) or (not old and content.get('before') != ''):
-                        raise Error('Empreinte du contenu Word requise. Mettez le client Tech Process à jour.',409)
+                    if not isinstance(content,dict) or content.get('scheme') != scheme or not valid_digest(content.get('after')) or (old and not valid_digest(content.get('before'))) or (not old and content.get('before') != ''):
+                        raise Error(f'Empreinte du contenu {office} requise. Mettez le client Tech Process à jour.',409)
                     check = old and p['old_workflow']['stage'] in ('review','approval','approved') and wf['stage'] != 'writing'
                     if check:
                         previous = p['old_workflow']
-                        same = content['before'] == previous.get('content_digest') if previous.get('content_scheme') == SCHEME else before == previous['file_digest']
+                        known_schemes = EXCEL_SCHEMES if p.get('excel_comments') else (SCHEME,)
+                        if previous.get('content_scheme') in known_schemes:
+                            same = content['before'] == previous.get('content_digest')
+                        else:
+                            same = before == previous['file_digest']
                         if not same:
                             raise Error('Le contenu du document a changé depuis la dernière étape. Demandez des corrections pour revenir en rédaction. Les commentaires seuls sont autorisés.',409)
                     if row['state'] == 'intent' and p.get('content_after') != content['after']:
@@ -297,8 +360,9 @@ class DocumentWorkflow:
                                   (meta['pid'],meta['reference'],meta['number'],*(meta[k] for k in FIELDS),u['id'],now,now)).lastrowid
                 q._reserve(c,meta['pid'],meta['reference'],did)
                 wf=dict(wf,file_digest=row['after_digest']); wf.pop('version',None)
-                if p.get('word_comments'):
-                    wf.update(content_scheme=SCHEME,content_digest=p['content_after'])
+                if p.get('word_comments') or p.get('excel_comments'):
+                    scheme = SCHEME if p.get('word_comments') else p.get('excel_scheme', EXCEL_LEGACY_SCHEME)
+                    wf.update(content_scheme=scheme,content_digest=p['content_after'])
                 c.execute('INSERT INTO document_workflows(did,data) VALUES(?,?) ON CONFLICT(did) DO UPDATE SET data=excluded.data,version=version+1',(did,json.dumps(wf,ensure_ascii=False)))
                 if wf.get('task_id'):
                     link=c.execute('INSERT OR IGNORE INTO quality_task_links(tid,did,created_by,created_at) VALUES(?,?,?,?)',(wf['task_id'],did,u['id'],now))

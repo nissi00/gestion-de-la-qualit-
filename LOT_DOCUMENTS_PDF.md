@@ -32,13 +32,15 @@ La grille est adaptative uniquement dans cet onglet : cinq colonnes au maximum, 
 
 ## Export du planning PDF client
 
-Le planning affiché et sa navigation ne sont pas modifiés. Le bouton **Exporter en PDF** produit un document client A4 paysage, avec tableau de tâches et calendrier par mois et semaines ISO, selon la période réellement appliquée au planning. Toutes les lignes concernées sont exportées, avec répétition des en-têtes si plusieurs pages sont nécessaires.
+**Exporter en PDF** utilise la nature du projet renseignée dans l’espace. Pour un projet client, le document A4 paysage présente une vue par semaines ISO, regroupées par mois, sur la période réellement appliquée au planning. Toutes les lignes concernées sont exportées, avec répétition des en-têtes si plusieurs pages sont nécessaires.
 
 Un dialogue propre à l'export permet de renseigner une date de livraison et des périodes de vacances, facultatives. Choisir un début et une fin dans les calendriers, puis cliquer sur **Ajouter une période**. La liste peut rester vide ou contenir plusieurs périodes. Une période sélectionnée peut être retirée. Ces repères restent uniquement des paramètres d'export : ils ne déplacent aucune tâche et ne modifient aucun rappel. Ils sont retenus pendant la session pour l'espace concerné, puis oubliés à la déconnexion ou à la fermeture.
 
 Le rendu reprend le modèle transmis : opérations déjà réalisées en vert, opérations en cours en jaune, opérations à venir en bleu, vacances hachurées et semaine de livraison en rouge. La partie réalisée d'une tâche en cours peut être représentée en vert. Un repère concerne toute la semaine contenant la date ou la période. Les noms des mois et les années, la légende, le logo configuré dans l'administration et la date d'édition accompagnent le tableau. Sans logo configuré, le nom Tech Systèmes est affiché.
 
 Les noms des responsables, les commentaires, les nombres de documents, les pourcentages, les flèches de dépendance et les alertes internes ne figurent pas dans ce document. Les tâches archivées et annulées sont exclues du PDF client, tout en restant conservées dans l'application. Le titre du projet, les noms des tâches et le numéro d'affaire éventuel restent visibles et doivent être adaptés au destinataire.
+
+Les champs de tâche **Équipements concernés**, **Acteurs** et **Repère du planning** complètent le PDF client. Le rédacteur, l’indice et la remarque se renseignent à l’export. Le coordinateur peut figer les dates de référence des tâches déjà planifiées dans **Figer le planning initial**. Le PDF montre cette référence à côté des dates courantes, lorsque la référence existe.
 
 ## Mise à jour et vérifications
 

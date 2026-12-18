@@ -91,6 +91,24 @@ class RegisterUITests(unittest.TestCase):
         field=table.itemDelegate().createEditor(table,None,index)
         self.assertEqual(field.text(),'loi de france');field.deleteLater()
 
+    def test_right_click_deletes_exact_free_tab_only_after_confirmation(self):
+        first, second = self.add(2)
+        controller = self.panel.structure
+        tabs = self.panel.tabs
+        bar = tabs.tabBar()
+        target = tabs.indexOf(controller.free_pages[second['id']])
+        position = bar.tabRect(target).center()
+        with patch('register_ui.QMenu') as menu, patch('register_ui.QMessageBox') as box:
+            menu.return_value.exec.return_value = menu.return_value.addAction.return_value
+            box.return_value.addButton.side_effect = lambda text, role: text
+            box.return_value.clickedButton.return_value = 'Annuler'
+            controller.sheet_menu(position)
+            self.assertIn(second['id'], controller.free_pages)
+            box.return_value.clickedButton.return_value = 'Supprimer définitivement'
+            controller.sheet_menu(position)
+        self.assertIn(first['id'], controller.free_pages)
+        self.assertNotIn(second['id'], controller.free_pages)
+
     def test_copy_name_survives_space_archive_and_stops_after_private_data_is_cleared(self):
         doc=self.store.quality.save_document('test',None,dict(doc_type='PR',process_code='SMQ',title='Document consultable',indice='B'))['document']
         self.store.archive_process('test',1,dict(archived=True));self.panel.reload();self.events()

@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
                     s.user(c,token)
                 raise Error('Le registre qualité est désormais commun. Mettez à jour Tech Process pour le modifier depuis le menu Registre qualité.',409)
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure','register_mapping','document_names','space_creation','global_quality_registry','shared_space_read','task_mail_options','document_workflow','word_comments','account_functions','automatic_effect_date']}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','client_planning_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure','register_sheet_deletion','register_mapping','document_names','space_creation','global_quality_registry','shared_space_read','task_mail_options','document_workflow','word_comments','account_functions','automatic_effect_date']}
             elif path=='/quality/workflow/options' and method=='GET':
                 result=s.workflow.options(token)
             elif path=='/quality/workflow/pending' and method=='GET':
@@ -161,6 +161,8 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.detail(token,int(m[1]),archived)
             elif (m:=re.fullmatch(r'/processes/(\d+)',path)) and method=='POST':
                 result=s.update_process(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/planning-baseline',path)) and method=='POST':
+                result=s.freeze_planning(token,int(m[1]),data)
             elif (m:=re.fullmatch(r'/processes/(\d+)/archive',path)) and method=='POST':
                 result=s.archive_process(token,int(m[1]),data)
             elif (m:=re.fullmatch(r'/processes/(\d+)/delete',path)) and method=='POST':
@@ -180,6 +182,8 @@ class Handler(BaseHTTPRequestHandler):
                 result=apply_import(s.register,token,(int(m[1]) if m[1] else None),data)
             elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/workbook',path)) and method=='POST':
                 result=s.register.import_workbook(token,(int(m[1]) if m[1] else None),data)
+            elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/sheets/([A-Za-z0-9_-]+)/delete',path)) and method=='POST':
+                result=s.register.delete_sheet(token,(int(m[1]) if m[1] else None),m[2],data)
             elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality/sheets/([A-Za-z0-9_-]+)/rows(?:/([A-Za-z0-9_-]+))?',path)) and method=='POST':
                 result=s.register.save_row(token,(int(m[1]) if m[1] else None),m[2],data,m[3])
             elif (m:=re.fullmatch(r'(?:/processes/(\d+))?/quality',path)) and method=='GET':

@@ -4,6 +4,7 @@ Le serveur ne lit jamais les partages réseau. Une reprise vérifie les empreint
 avant tout remplacement ; un fichier extérieur n'est jamais écrasé à la création.
 """
 from __future__ import annotations
+from functools import partial
 import hashlib
 import json
 import os
@@ -15,6 +16,8 @@ from xml.etree.ElementTree import ParseError
 from core import Error
 from document_generation import generate, digest
 from word_review import content_digest, SCHEME
+from excel_review import content_digest as excel_digest, LEGACY_SCHEME as EXCEL_LEGACY_SCHEME
+from excel_review import SCHEMES as EXCEL_SCHEMES
 
 
 class FileConflict(Error):
@@ -67,6 +70,17 @@ class DocumentFiles:
         ident=op['id']; p=op['payload']; folder=self._journal(ident)
         destination=self.resolve(p['destination']); source=self.resolve(p['source']) if p['source'] else None
         record=folder/'journal.json'; staged=folder/'after.office'; backup=folder/'before.office'
+        previous = p.get('old_workflow') or {}
+        previous_scheme = previous.get('content_scheme')
+        content_check = None
+        if p.get('word_comments'):
+            content_check = ('word_content', SCHEME, content_digest, content_digest, previous_scheme == SCHEME)
+        elif p.get('excel_comments'):
+            scheme = p.get('excel_scheme', EXCEL_LEGACY_SCHEME)
+            known = previous_scheme in EXCEL_SCHEMES
+            before_check = partial(excel_digest, scheme=previous_scheme if known else scheme)
+            after_check = partial(excel_digest, scheme=scheme)
+            content_check = ('excel_content', scheme, before_check, after_check, known)
         try:
             if record.exists():
                 journal=json.loads(record.read_text(encoding='utf-8'))
@@ -82,9 +96,9 @@ class DocumentFiles:
                 if not destination.parent.is_dir(): raise Error('Le dossier partagé est inaccessible. Vérifiez vos droits et le réseau.')
                 if (not source or destination!=source) and destination.exists(): raise Error('Un fichier porte déjà ce nom. Aucun fichier n’a été remplacé.',409)
                 before=source.read_bytes() if source else b''
-                previous = p.get('old_workflow') or {}
-                if p.get('word_comments') and source and previous.get('stage') in ('review','approval','approved') and p['workflow']['stage'] != 'writing':
-                    same = content_digest(before) == previous.get('content_digest') if previous.get('content_scheme') == SCHEME else digest(before) == previous.get('file_digest')
+                if content_check and source and previous.get('stage') in ('review','approval','approved') and p['workflow']['stage'] != 'writing':
+                    _, _, before_check, _, known = content_check
+                    same = before_check(before) == previous.get('content_digest') if known else digest(before) == previous.get('file_digest')
                     if not same:
                         self.cancel(op)
                         raise ContentChanged()
@@ -94,8 +108,9 @@ class DocumentFiles:
                 if source:self._atomic(backup,before)
                 self._atomic(record,json.dumps(journal).encode('utf-8'))
             proof={k:journal[k] for k in ('before_digest','after_digest')}
-            if p.get('word_comments'):
-                proof['word_content'] = dict(scheme=SCHEME,before=content_digest(before) if source else '',after=content_digest(after))
+            if content_check:
+                key, scheme, before_check, after_check, _ = content_check
+                proof[key] = dict(scheme=scheme,before=before_check(before) if source else '',after=after_check(after))
             latest=self.api.request('/quality/workflow/operations/'+ident+'/intent',proof)
             # A lost commit response must never replay a file write after another
             # actor has continued the circuit or changed the document.

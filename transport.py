@@ -10,6 +10,7 @@ from urllib.parse import urlsplit, parse_qs
 from urllib.request import Request, build_opener, HTTPSHandler, ProxyHandler
 from core import Error
 from reminder_service import ReminderService
+from project_tools import FEATURES
 from version import APP_VERSION, DATA_SCHEMA, SERVER_API
 
 
@@ -97,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
                     s.user(c,token)
                 raise Error('Le registre qualité est désormais commun. Mettez à jour Tech Process pour le modifier depuis le menu Registre qualité.',409)
             if method=='GET' and path=='/health':
-                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','client_planning_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure','register_sheet_deletion','register_mapping','document_names','space_creation','global_quality_registry','shared_space_read','task_mail_options','document_workflow','word_comments','account_functions','automatic_effect_date']}
+                result={'ok':True,'version':APP_VERSION,'mail_mode':self.server.reminders.config.mode,'mail_provider':self.server.reminders.config.provider,'data_schema':DATA_SCHEMA,'api_version':SERVER_API,'features':['account_management','archives','quality_registry','space_details','client_planning_details','branding','registry_task_links','document_verifier','modeling','home_families','register_structure','register_sheet_deletion','register_mapping','document_names','space_creation','global_quality_registry','shared_space_read','task_mail_options','document_workflow','word_comments','account_functions','automatic_effect_date',*FEATURES]}
             elif path=='/quality/workflow/options' and method=='GET':
                 result=s.workflow.options(token)
             elif path=='/quality/workflow/pending' and method=='GET':
@@ -169,6 +170,18 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.delete_process(token,int(m[1]))
             elif (m:=re.fullmatch(r'/processes/(\d+)/members',path)) and method=='POST':
                 result=s.members(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/financials',path)) and method in ('GET','POST'):
+                result=s.project_tools.project_financials(token,int(m[1]),data if method=='POST' else None)
+            elif path=='/cost-designations' and method=='GET':
+                result=s.project_tools.cost_designations(token)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/cost-designations',path)) and method=='POST':
+                if set(data) != {'label'} or not isinstance(data['label'], str):
+                    raise Error('Désignation invalide.')
+                result=s.project_tools.cost_designations(token,int(m[1]),data['label'])
+            elif (m:=re.fullmatch(r'/processes/(\d+)/folder',path)) and method=='POST':
+                result=s.project_tools.set_project_folder(token,int(m[1]),data)
+            elif (m:=re.fullmatch(r'/processes/(\d+)/project-documents',path)) and method in ('GET','POST'):
+                result=s.project_tools.project_documents(token,int(m[1]),data if method=='POST' else None)
             elif (m:=re.fullmatch(r'/processes/(\d+)/document-register',path)) and method=='GET':
                 result=s.quality.document_register(token,int(m[1]))
             elif (m:=re.fullmatch(r'/processes/(\d+)/document-register',path)) and method=='POST':

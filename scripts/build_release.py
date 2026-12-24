@@ -81,7 +81,7 @@ def build(version, output):
         for file in ROOT.glob('*.py'):
             shutil.copy2(file, stage / file.name)
         (stage / 'version.py').write_text(f'APP_VERSION = {version!r}\nDATA_SCHEMA = 1\nSERVER_API = 1\n', encoding='utf-8')
-        for folder in ('modeling_assets','third_party','document_templates'):
+        for folder in ('modeling_assets','third_party','document_templates','folder_generator'):
             shutil.copytree(ROOT/folder,stage/folder)
         for name in ('THIRD_PARTY_NOTICES.md','MODELISATION.md'):
             shutil.copy2(ROOT/name,stage/name)
@@ -100,6 +100,8 @@ def build(version, output):
             if entry=='app.py':
                 for folder in (('modeling_assets','third_party','vendor/drawio','document_templates') if name=='TechProcess' else ('third_party','document_templates')):
                     extra.extend(['--add-data',str(stage/folder)+os.pathsep+folder])
+                if name == 'TechProcess':
+                    extra.extend(['--add-data', str(stage/'folder_generator'/'structure.json')+os.pathsep+'folder_generator'])
                 for filename in ('THIRD_PARTY_NOTICES.md','MODELISATION.md'):
                     extra.extend(['--add-data',str(stage/filename)+os.pathsep+'.'])
             subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', mode, console,

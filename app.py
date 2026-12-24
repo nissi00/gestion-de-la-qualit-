@@ -11,7 +11,7 @@ from pathlib import Path
 from core import Store,Error
 from transport import Server,Client
 from version import APP_VERSION, DATA_SCHEMA
-from mailer import configure, load_config, send_test, MailError
+from mailer import configure, load_config, send_test, MailConfig, MailError
 
 
 def main():
@@ -126,7 +126,7 @@ def main():
         if args.server:
             client=Client(args.server,args.ca_file)
         else:
-            service=Server(('127.0.0.1',0),Store(directory,demo=True))
+            service=Server(('127.0.0.1',0),Store(directory,demo=True),MailConfig(mode='simulation'))
             threading.Thread(target=service.serve_forever,daemon=True).start()
             client=Client(f'http://127.0.0.1:{service.server_port}')
         from PySide6.QtWidgets import QApplication

@@ -13,6 +13,7 @@ from calendar_view import CalendarPlanner,month_bounds
 from space_fields import space_caption,space_kind_label,PROCESS_FAMILIES
 from space_cards import SpaceCard
 from subspace_cards import SubspaceCards
+from project_tools import FEATURES, is_client_project
 import modeling_web # Enregistre le schéma privé avant QApplication.
 
 
@@ -25,14 +26,14 @@ class MainWindow(QMainWindow):
     def __init__(self,api,demo=False):
         super().__init__();self.api,self.demo=api,demo;self.cards=[];self.detail=None;self.pid=None;self.tid=None;self.mail_mode='simulation'
         self._view=None;self._history=[];self._states={};self._restoring=False;self._generation=0;self._tabs=None;self._process_archives={};self._closed=False
-        self.server_features={'account_management','archives','quality_registry','space_details','client_planning_details','branding','registry_task_links','document_verifier','modeling','home_families','space_creation','global_quality_registry','shared_space_read','task_mail_options','account_functions','automatic_effect_date'} if demo else set()
+        self.server_features={'account_management','archives','quality_registry','space_details','client_planning_details','branding','registry_task_links','document_verifier','modeling','home_families','space_creation','global_quality_registry','shared_space_read','task_mail_options','account_functions','automatic_effect_date',*FEATURES} if demo else set()
         self.quality_panel=None
         self.document_register_panel=None
         self.modeling_panel=None
         self.admin_space_filter=None
         self.client_export_options={}
         self.temp=tempfile.TemporaryDirectory(prefix='tech-process-')
-        self.setWindowTitle('Tech Process — Tech Systèmes');self.setMinimumSize(1120,700);self.resize(1536,960);self.setStyleSheet(STYLE)
+        self.setWindowTitle('Tech Process — Démo Pilotage des affaires' if demo else 'Tech Process — Tech Systèmes');self.setMinimumSize(1120,700);self.resize(1536,960);self.setStyleSheet(STYLE)
         body=QWidget();base=QHBoxLayout(body);base.setContentsMargins(0,0,0,0);base.setSpacing(0);self.setCentralWidget(body)
         side=panel('side');side.setFixedWidth(230);s=QVBoxLayout(side);s.setContentsMargins(18,28,18,22);s.setSpacing(8)
         brand=label('TS   Tech Process');brand.setStyleSheet('font-size:18px;font-weight:700;color:white;');s.addWidget(brand)
@@ -46,7 +47,7 @@ class MainWindow(QMainWindow):
         self.user_label=label('Session non connectée',wrap=True);s.addWidget(self.user_label)
         self.logout_button=button('Se déconnecter',self.action(self.logout));s.addWidget(self.logout_button)
         self.password_button=button('Mon mot de passe',self.action(self.change_password));s.addWidget(self.password_button)
-        s.addSpacing(8);s.addWidget(label('VERSION PILOTE · ' + APP_VERSION));base.addWidget(side)
+        s.addSpacing(8);s.addWidget(label('DÉMO · BASE 0.2.88' if demo else 'VERSION PILOTE · ' + APP_VERSION));base.addWidget(side)
         right=QWidget();r=QVBoxLayout(right);r.setContentsMargins(0,0,0,0);r.setSpacing(0)
         top=panel('top');tr=QHBoxLayout(top);tr.setContentsMargins(28,16,28,16)
         self.back_button=button('← Retour',self.action(self.go_back));self.back_button.setEnabled(False);tr.addWidget(self.back_button)
@@ -436,7 +437,14 @@ class MainWindow(QMainWindow):
             self.document_register_panel=DocumentRegisterPanel(self.api,pid,self)
             self.document_register_panel.changed.connect(self.action(self.refresh_document_links))
             if state.get('register'):self.document_register_panel.restore_state(state['register'])
-            tabs.addTab(self.document_register_panel,'Registre documentaire')
+            register_page = self.document_register_panel
+            if 'client_project_documents' in self.server_features and is_client_project(p):
+                from project_documents_ui import ProjectDocumentsPanel
+                register_page = QTabWidget()
+                project_documents = ProjectDocumentsPanel(self.api, pid, p, self.demo, register_page)
+                register_page.addTab(project_documents, 'Dossiers du projet')
+                register_page.addTab(self.document_register_panel, 'Liens au registre qualité')
+            tabs.addTab(register_page, 'Registre documentaire')
         else:
             quality_notice=QWidget();quality_layout=QVBoxLayout(quality_notice)
             quality_layout.addWidget(label('Mettez à jour le serveur central pour activer le registre documentaire de cet espace.','note',True))
@@ -444,6 +452,10 @@ class MainWindow(QMainWindow):
         if 'modeling' in self.server_features:
             from modeling_ui import ModelingPanel
             tabs.addTab(ModelingPanel(self.api,pid,self),'Identification')
+        if 'project_financials' in self.server_features:
+            from costing_ui import FinancialsPanel
+            tabs.addTab(FinancialsPanel(self.api, pid, detail['manager'], p['archived'], tabs),
+                        'Portefeuille et coûts')
         layout.addWidget(tabs,1);self.restore_tab(tabs,state)
         if state.get('calendar'):self.gantt.restore_state(state['calendar'])
         focused=next((t for t in tasks if t['id']==focus_tid),None)

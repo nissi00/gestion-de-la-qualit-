@@ -115,6 +115,8 @@ class Store:
         migrate_registry(self)
         from document_workflow import DocumentWorkflow
         self.workflow = DocumentWorkflow(self)
+        from project_tools import ProjectTools
+        self.project_tools = ProjectTools(self, demo)
 
     @contextmanager
     def connect(self):

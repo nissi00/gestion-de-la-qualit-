@@ -1,0 +1,254 @@
+{
+  "schema_version": 1,
+  "name": "Organisation Dossier Projet",
+  "version": "3",
+  "source": "Organisation Dossier Projet.xlsx · Appli",
+  "folders": [
+    {
+      "name": "00_GESTION_PROJET",
+      "children": [
+        {
+          "name": "01_Fiche_projet_&_FdE",
+          "children": [
+            {
+              "name": "Fiche_données_d'entrée_(FdE)"
+            }
+          ]
+        },
+        {
+          "name": "02_Planning_&_suivi_de_projet"
+        },
+        {
+          "name": "03_Réunions_&_CR"
+        },
+        {
+          "name": "04_Administratif_&_contrats"
+        }
+      ]
+    },
+    {
+      "name": "01_OFFRE",
+      "children": [
+        {
+          "name": "01_Consultation_client"
+        },
+        {
+          "name": "02_Chiffrage"
+        },
+        {
+          "name": "03_Offre_remise"
+        },
+        {
+          "name": "04_Dossier_mandataire"
+        },
+        {
+          "name": "05_Qualification_logiciels"
+        }
+      ]
+    },
+    {
+      "name": "02_COMMANDE_CLIENT",
+      "children": [
+        {
+          "name": "01_Commande_&_avenants"
+        },
+        {
+          "name": "02_AR_commande"
+        },
+        {
+          "name": "03_Envoi_des_livrables"
+        },
+        {
+          "name": "04_Sous-traitance"
+        }
+      ]
+    },
+    {
+      "name": "03_DONNEES_CLIENT",
+      "children": [
+        {
+          "name": "01_Plans_&_maquettes_client"
+        },
+        {
+          "name": "02_Spécifications_&_notes",
+          "children": [
+            {
+              "name": "Notes_de_dimensionnement"
+            },
+            {
+              "name": "Études"
+            }
+          ]
+        },
+        {
+          "name": "03_Trames_client"
+        },
+        {
+          "name": "04_Correspondance"
+        }
+      ]
+    },
+    {
+      "name": "04_ACHATS",
+      "children": [
+        {
+          "name": "Nom_du_fournisseur"
+        }
+      ]
+    },
+    {
+      "name": "05_ETUDES",
+      "children": [
+        {
+          "name": "01_Pré-étude_&_données_d'entrée"
+        },
+        {
+          "name": "02_CAO",
+          "children": [
+            {
+              "name": "CAO_BE"
+            },
+            {
+              "name": "CAO_Simulation"
+            },
+            {
+              "name": "Export_STEP_html_dwg_pour_client"
+            }
+          ]
+        },
+        {
+          "name": "03_Etudes_et_Rapport",
+          "children": [
+            {
+              "name": "Études"
+            },
+            {
+              "name": "Fichiers_de_simulation"
+            },
+            {
+              "name": "Notes_dépôt,_sismique,_thermique"
+            },
+            {
+              "name": "Homogénéité,_volume"
+            }
+          ]
+        },
+        {
+          "name": "06_AMDEC_&_risques"
+        },
+        {
+          "name": "07_Nomenclatures"
+        },
+        {
+          "name": "08_Fiches_techniques"
+        },
+        {
+          "name": "09_Stratégie_montage"
+        },
+        {
+          "name": "10_Fiches_de_modification"
+        }
+      ]
+    },
+    {
+      "name": "06_QUALITE",
+      "children": [
+        {
+          "name": "01_Catalogue_méthodique"
+        },
+        {
+          "name": "02_Procédures"
+        },
+        {
+          "name": "02_Soudage",
+          "children": [
+            {
+              "name": "DMOS"
+            },
+            {
+              "name": "QMOS"
+            },
+            {
+              "name": "QS"
+            }
+          ]
+        },
+        {
+          "name": "03_Approvisionnement",
+          "children": [
+            {
+              "name": "CCPU"
+            },
+            {
+              "name": "SCA"
+            }
+          ]
+        },
+        {
+          "name": "04_LOFC",
+          "children": [
+            {
+              "name": "LOFC_signée"
+            }
+          ]
+        },
+        {
+          "name": "04_Contrôles_&_PV",
+          "children": [
+            {
+              "name": "PV_intermédiaires"
+            },
+            {
+              "name": "Étanchéité,_mesures,_VSO,_RCI"
+            }
+          ]
+        },
+        {
+          "name": "05_Contrôle_finale",
+          "children": [
+            {
+              "name": "LOFC_renseignée"
+            },
+            {
+              "name": "PV_final_recette_finale"
+            }
+          ]
+        },
+        {
+          "name": "06_ECA_&_FNC"
+        },
+        {
+          "name": "07_Photos"
+        }
+      ]
+    },
+    {
+      "name": "07_DIFFUSION",
+      "children": [
+        {
+          "name": "01_Transmission_des_documents",
+          "children": [
+            {
+              "name": "Livrables"
+            },
+            {
+              "name": "Bordereaux_d'envoi"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "shortcuts": [
+    {
+      "path": [
+        "02_COMMANDE_CLIENT",
+        "05_Administratif_&_contrats_(raccourci).lnk"
+      ],
+      "target": [
+        "00_GESTION_PROJET",
+        "04_Administratif_&_contrats"
+      ]
+    }
+  ]
+}

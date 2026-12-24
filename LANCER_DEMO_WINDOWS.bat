@@ -2,8 +2,8 @@
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-title Tech Process - Demonstration
-echo TECH PROCESS - Premiere version de bureau
+title Tech Process - Demo Pilotage des affaires
+echo TECH PROCESS - Demo Pilotage des affaires - base 0.2.88
 echo Donnees fictives. Aucun mail envoye.
 echo.
 if exist ".venv\Scripts\python.exe" goto dependencies
@@ -24,7 +24,7 @@ echo Installation des composants graphiques : Internet necessaire cette premiere
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto failed
 :launch
-".venv\Scripts\python.exe" app.py --demo
+".venv\Scripts\python.exe" app.py --demo --data-dir "%LOCALAPPDATA%\TechProcess\demonstration-pilotage-affaires"
 if errorlevel 1 goto failed
 exit /b 0
 :no_python

@@ -6,10 +6,11 @@ import threading
 import unittest
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from core import Error, Store
-from folder_generator.core import load_model
+from folder_generator.core import Shortcut, _create_shortcut, load_model
 from transport import Client, Server
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -58,6 +59,30 @@ class PilotageDemoTest(unittest.TestCase):
     def tab(self, name):
         tabs = self.window._tabs
         return next(tabs.widget(i) for i in range(tabs.count()) if tabs.tabText(i) == name)
+
+    def test_windows_shortcut_is_staged_locally_before_copy(self):
+        project = self.root / 'projet'
+        project.mkdir()
+        shortcut = Shortcut(project / 'administratif.lnk', project / 'administratif')
+        shortcut.target.mkdir()
+        staged = []
+
+        def link_locally(filename):
+            path = Path(filename)
+            self.assertFalse(path.is_relative_to(project))
+            path.write_bytes(b'Raccourci de test')
+            staged.append(path)
+            return True
+
+        with patch('folder_generator.core.os', SimpleNamespace(name='nt')), patch('PySide6.QtCore.QFile') as file:
+            file.return_value.link.side_effect = link_locally
+            _create_shortcut(shortcut)
+            self.assertEqual(shortcut.path.read_bytes(), b'Raccourci de test')
+            self.assertFalse(staged[0].exists())
+            file.assert_called_once_with(str(shortcut.target))
+            with self.assertRaises(FileExistsError):
+                _create_shortcut(shortcut)
+        self.assertEqual(shortcut.path.read_bytes(), b'Raccourci de test')
 
     def test_create_and_copy_from_explorer(self):
         self.window.open_process(self.pid)

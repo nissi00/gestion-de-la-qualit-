@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -215,8 +216,22 @@ def _create_shortcut(shortcut: Shortcut) -> None:
         from PySide6.QtCore import QFile
 
         target = QFile(str(shortcut.target))
-        if not target.link(str(shortcut.path)):
-            raise OSError(target.errorString())
+        # Le Shell Windows écrit le .lnk en local. La copie utilise ensuite
+        # le chemin UNC natif et garantit qu'aucun fichier n'est écrasé.
+        with tempfile.TemporaryDirectory(prefix="techprocess-raccourci-") as directory:
+            local = Path(directory) / "dossier.lnk"
+            if not target.link(str(local)):
+                raise OSError(target.errorString())
+            content = local.read_bytes()
+        created = False
+        try:
+            with shortcut.path.open("xb") as output:
+                created = True
+                output.write(content)
+        except OSError:
+            if created:
+                shortcut.path.unlink(missing_ok=True)
+            raise
     else:
         shortcut.path.symlink_to(os.path.relpath(shortcut.target, shortcut.path.parent), target_is_directory=True)
 
@@ -232,14 +247,17 @@ def create_project(
     created: list[Path] = []
     created_shortcuts: list[Path] = []
     total = len(plan.directories) + len(plan.shortcuts)
+    element = plan.root
     try:
         for directory in plan.directories:
+            element = directory
             # mkdir exclusif : deux utilisateurs ne peuvent pas fusionner leurs créations.
             directory.mkdir(exist_ok=False)
             created.append(directory)
             if on_progress:
                 on_progress(len(created), total)
         for shortcut in plan.shortcuts:
+            element = shortcut.path
             _create_shortcut(shortcut)
             created_shortcuts.append(shortcut.path)
             if on_progress:
@@ -265,6 +283,7 @@ def create_project(
             reason = "Vous n'avez pas les droits nécessaires pour créer les dossiers à cet emplacement."
         else:
             reason = f"La création a été interrompue : {exc}"
+        reason += f"\n\nChemin concerné :\n{element}"
         if retained:
             reason += f"\n\nUne structure partielle subsiste dans :\n{plan.root}\nLes dossiers non vides ont été conservés."
         elif created:

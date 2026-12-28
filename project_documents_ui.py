@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from core import Error
 from shared_files import EXTENSIONS, portable_folder
 from folder_generator.core import MAX_DIRECTORY_DEPTH, CreationError, Folder, create_project, load_model, validate_component
-from project_tools import demo_project_path
+from project_tools import demo_project_path, project_document_path
 from windows_dragdrop import extract_virtual_files, has_virtual_files
 
 
@@ -432,11 +432,7 @@ class ProjectDocumentsPanel(QWidget):
             QMessageBox.warning(self, 'Importation impossible', str(exc))
 
     def _path(self, relative=''):
-        root = demo_project_path(self.demo_folder, self.root) if self.demo else Path(self.root).resolve()
-        target = root.joinpath(*relative.split('/')).resolve()
-        if not target.is_relative_to(root):
-            raise Error('Le chemin sort du dossier racine du projet.')
-        return target
+        return project_document_path(self.root, relative, demo_folder=self.demo_folder if self.demo else '')
 
     def _associate(self, directory):
         path = str(demo_project_path(self.demo_folder, directory)) if self.demo else portable_folder(directory)

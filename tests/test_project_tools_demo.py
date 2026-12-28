@@ -16,12 +16,13 @@ from transport import Client, Server
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 try:
     from PySide6.QtCore import QFileInfo, QMimeData, QPoint, QPointF, Qt, QUrl
-    from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage
-    from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QTabWidget
+    from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QImage
+    from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QListWidget, QMessageBox, QTabWidget
     from costing_ui import FinancialsPanel
     from document_register_ui import DocumentRegisterPanel
     from project_documents_ui import MODEL_PATH, FileDropArea, ProjectDocumentDialog, ProjectDocumentsPanel
     from ui import MainWindow
+    from widgets import Form
 except ModuleNotFoundError as exc:
     if not (exc.name or '').startswith(('PySide6', 'shiboken6')):
         raise
@@ -158,6 +159,71 @@ class PilotageDemoTest(unittest.TestCase):
         self.assertEqual(panel.table.rowCount(), 1)
         panel.tree.setCurrentItem(panel.tree.topLevelItem(1))
         self.assertEqual(panel.table.rowCount(), 0)
+
+        project_doc = panel.documents[0]
+        today = date.today().isoformat()
+        task = dict(pid=self.pid, title='Vérifier le plan', assignee=self.api.user['id'],
+                    start=today, end=today, required_doc=True)
+        tid = self.api.request('/tasks', task)['id']
+        self.window.open_process(self.pid, focus_tid=tid)
+
+        def link_project_file(dialog):
+            sources = dialog.findChild(QTabWidget)
+            self.assertEqual([sources.tabText(i) for i in range(sources.count())],
+                             ['Dossiers du projet', 'Registre qualité'])
+            choices = sources.widget(0).findChild(QListWidget)
+            self.assertEqual(choices.count(), 1)
+            self.assertIn(project_doc['relative_path'], choices.item(0).text())
+            choices.item(0).setCheckState(Qt.Checked)
+            dialog.save()
+            return dialog.result()
+
+        before = sorted(path.relative_to(root) for path in root.rglob('*'))
+        with patch.object(Form, 'exec', link_project_file):
+            self.window.associate_documents()
+        self.assertEqual(self.window.selected_doc(), ('project', project_doc['id']))
+        self.assertEqual(self.window.detail['registry_documents'], [])
+        task_data = self.window.detail['tasks'][0]
+        self.assertEqual(task_data['available_doc_count'], 1)
+        self.assertEqual(task_data['doc_count'], 1)
+        with patch.object(QDesktopServices, 'openUrl', return_value=True) as opened:
+            self.window.open_document()
+        self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), copied)
+
+        route = f'/tasks/{tid}/quality-documents'
+        with self.assertRaises(Error) as stale:
+            self.api.request(route, dict(version=task_data['version'] - 1, document_ids=[], project_document_ids=[]))
+        self.assertEqual(stale.exception.status, 409)
+        other = self.api.request('/processes', {
+            'kind': 'Projet', 'project_type': 'Client', 'case_number': 'DEMO-002',
+            'title': 'Autre affaire', 'project_start': today,
+        })['id']
+        other_tid = self.api.request('/tasks', {**task, 'pid': other})['id']
+        with self.assertRaises(Error) as outside:
+            self.api.request(f'/tasks/{other_tid}/quality-documents',
+                             dict(version=1, document_ids=[], project_document_ids=[project_doc['id']]))
+        self.assertEqual(outside.exception.status, 404)
+
+        self.api.request(f'/tasks/{tid}', {**task, 'status': 'Terminée', 'version': task_data['version']})
+        self.window.open_process(self.pid, focus_tid=tid)
+        quality_doc = self.api.request('/quality/documents', {
+            'title': 'Consigne interne', 'doc_type': 'PR', 'process_code': 'SMQ', 'indice': 'A',
+            'writer': 'Rédacteur', 'verifier': 'Vérificateur', 'approver': 'Approbateur',
+        })['document']
+        self.api.request(f'/processes/{self.pid}/document-register', dict(document_ids=[quality_doc['id']]))
+        self.api.request(route, dict(version=self.window.detail['tasks'][0]['version'], document_ids=[quality_doc['id']]))
+        self.window.open_process(self.pid, focus_tid=tid)
+        self.assertEqual(self.window.doc_list.count(), 2)
+        self.window.doc_list.setCurrentRow(1)
+        self.assertEqual(self.window.selected_doc(), ('project', project_doc['id']))
+        with patch.object(self.window, 'confirm', return_value=True):
+            self.window.unlink_document()
+        self.assertEqual(self.window.doc_list.count(), 1)
+        self.assertEqual(self.window.selected_doc(), ('quality', quality_doc['id']))
+        remaining = self.api.request(f'/processes/{self.pid}/project-documents')['documents']
+        self.assertEqual([d['id'] for d in remaining], [project_doc['id']])
+        self.assertEqual(copied.read_bytes(), source.read_bytes())
+        self.assertEqual(sorted(path.relative_to(root) for path in root.rglob('*')), before)
 
     def test_image_without_attachment_shows_clear_message(self):
         area = FileDropArea()

@@ -13,7 +13,7 @@ from calendar_view import CalendarPlanner,month_bounds
 from space_fields import space_caption,space_kind_label,PROCESS_FAMILIES
 from space_cards import SpaceCard
 from subspace_cards import SubspaceCards
-from project_tools import FEATURES, is_client_project
+from project_tools import FEATURES, is_client_project, project_document_path
 import modeling_web # Enregistre le schéma privé avant QApplication.
 
 
@@ -47,7 +47,7 @@ class MainWindow(QMainWindow):
         self.user_label=label('Session non connectée',wrap=True);s.addWidget(self.user_label)
         self.logout_button=button('Se déconnecter',self.action(self.logout));s.addWidget(self.logout_button)
         self.password_button=button('Mon mot de passe',self.action(self.change_password));s.addWidget(self.password_button)
-        s.addSpacing(8);s.addWidget(label('DÉMO · BASE 0.2.88' if demo else 'VERSION PILOTE · ' + APP_VERSION));base.addWidget(side)
+        s.addSpacing(8);s.addWidget(label('DÉMO · BASE 0.2.92' if demo else 'VERSION PILOTE · ' + APP_VERSION));base.addWidget(side)
         right=QWidget();r=QVBoxLayout(right);r.setContentsMargins(0,0,0,0);r.setSpacing(0)
         top=panel('top');tr=QHBoxLayout(top);tr.setContentsMargins(28,16,28,16)
         self.back_button=button('← Retour',self.action(self.go_back));self.back_button.setEnabled(False);tr.addWidget(self.back_button)
@@ -517,14 +517,21 @@ class MainWindow(QMainWindow):
             item.setData(Qt.UserRole,('quality',doc['id']))
             item.setToolTip(doc['location'] or 'Renseignez le fichier dans Registre qualité → Modifier la fiche.')
             self.doc_list.addItem(item)
+        for doc in self.detail.get('project_documents', []):
+            if self.all_docs.isChecked() or self.tid in doc['task_ids']:
+                revision = ' · Indice ' + doc['revision'] if doc['revision'] else ''
+                item = QListWidgetItem(self._document_title(doc) + '\nDossiers du projet' + revision)
+                item.setData(Qt.UserRole, ('project', doc['id']))
+                item.setToolTip(doc['relative_path'])
+                self.doc_list.addItem(item)
         legacy=[d for d in self.detail['documents'] if self.all_docs.isChecked() or d['tid']==self.tid]
         for doc in legacy:
             item=QListWidgetItem(doc['name']+'\nAncienne copie déposée')
             item.setData(Qt.UserRole,('legacy',doc['id']));item.setToolTip(doc['task_title']);self.doc_list.addItem(item)
-        if linked or legacy:self.doc_list.setCurrentRow(0)
+        if self.doc_list.count():self.doc_list.setCurrentRow(0)
         else:
             task=next((t for t in self.detail['tasks'] if t['id']==self.tid),None)
-            item=QListWidgetItem('Document requis : associez une fiche du registre.' if task and task['required_doc'] else 'Aucun document associé.')
+            item=QListWidgetItem('Document requis. Associez le fichier attendu.' if task and task['required_doc'] else 'Aucun document associé.')
             item.setFlags(Qt.NoItemFlags);self.doc_list.addItem(item)
         self.update_document_actions()
 
@@ -532,7 +539,9 @@ class MainWindow(QMainWindow):
         selected=self.selected_doc()
         self.doc_open.setEnabled(bool(selected))
         doc=next((d for d in self.detail.get('registry_documents',[]) if selected==('quality',d['id'])),None)
-        self.unlink_button.setEnabled(bool(doc and self.tid in doc['task_ids'] and self.upload_button.isEnabled()))
+        project_doc=next((d for d in self.detail.get('project_documents',[]) if selected==('project',d['id'])),None)
+        linked=doc or project_doc
+        self.unlink_button.setEnabled(bool(linked and self.tid in linked['task_ids'] and self.upload_button.isEnabled()))
         self.document_workflow_button.setEnabled(bool(doc and doc.get('workflow')))
 
     def create_task_document(self):
@@ -595,28 +604,83 @@ class MainWindow(QMainWindow):
         item=self.doc_list.currentItem();value=item.data(Qt.UserRole) if item else None
         return tuple(value) if value else None
 
+    @staticmethod
+    def _document_title(doc):
+        return ' · '.join(part for part in (doc['reference'], doc['title']) if part)
+
     def associate_documents(self):
         if not self.tid:return
-        snapshot=self.api.request(f'/processes/{self.pid}/quality')
-        task=next((t for t in snapshot['tasks'] if t['id']==self.tid),None)
-        if not task or not task['can_link']:raise Error('Cette tâche est en lecture seule.',403)
-        dialog=Form('Associer des documents','Choisissez des fiches du registre de cet espace. Aucun fichier ne sera copié.',self)
-        choices=QListWidget();choices.setMinimumHeight(230)
-        search=QLineEdit();search.setPlaceholderText('Rechercher une référence ou un intitulé…')
-        for doc in snapshot['documents']:
-            item=QListWidgetItem(doc['reference']+' · '+doc['title'])
-            item.setData(Qt.UserRole,doc['id']);item.setFlags(Qt.ItemIsEnabled|Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.Checked if self.tid in doc['task_ids'] else Qt.Unchecked)
-            item.setToolTip(doc['location'] or 'Aucun fichier renseigné dans le registre.');choices.addItem(item)
-        def filter_docs(value):
-            for i in range(choices.count()):choices.item(i).setHidden(value.casefold() not in choices.item(i).text().casefold())
-        search.textChanged.connect(filter_docs)
-        dialog.form.addRow(search);dialog.form.addRow(choices)
-        if not snapshot['documents']:dialog.form.addRow(label('Ajoutez d’abord un document dans l’onglet Registre documentaire de cet espace.','subtitle',True))
+        use_project_docs = ('project_document_task_links' in self.server_features
+                            and is_client_project(self.detail['process']))
+        if use_project_docs:
+            snapshot = self.api.request(f'/processes/{self.pid}')
+            task = next((t for t in snapshot['tasks'] if t['id'] == self.tid), None)
+            can_link = (task and snapshot['can_write'] and
+                        (snapshot['manager'] or task['assignee'] == self.api.user['id']))
+            quality_docs = snapshot['registry_documents']
+        else:
+            snapshot = self.api.request(f'/processes/{self.pid}/quality')
+            task = next((t for t in snapshot['tasks'] if t['id'] == self.tid), None)
+            can_link = task and task['can_link']
+            quality_docs = snapshot['documents']
+        if not can_link:
+            raise Error('Cette tâche est en lecture seule.', 403)
+
+        dialog = Form('Associer des documents', 'Cochez les documents à lier à cette tâche.', self)
+
+        def add_choices(layout, documents, project=False):
+            choices = QListWidget()
+            choices.setMinimumHeight(230)
+            search = QLineEdit()
+            search.setPlaceholderText('Rechercher un document…')
+            for doc in documents:
+                location = doc['relative_path'] if project else doc['location']
+                title = self._document_title(doc)
+                if project:
+                    title += '\n' + location
+                item = QListWidgetItem(title)
+                item.setData(Qt.UserRole, doc['id'])
+                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Checked if self.tid in doc['task_ids'] else Qt.Unchecked)
+                item.setToolTip(location or 'Aucun fichier renseigné dans le registre.')
+                choices.addItem(item)
+
+            def filter_docs(value):
+                for i in range(choices.count()):
+                    item = choices.item(i)
+                    item.setHidden(value.casefold() not in item.text().casefold())
+
+            search.textChanged.connect(filter_docs)
+            layout.addWidget(search)
+            layout.addWidget(choices)
+            if not documents:
+                source = 'Dossiers du projet' if project else 'Registre documentaire'
+                layout.addWidget(label(f'Ajoutez d’abord un document dans « {source} ».', 'subtitle', True))
+            return choices
+
+        project_choices = None
+        if use_project_docs:
+            tabs = QTabWidget()
+            project_tab, quality_tab = QWidget(), QWidget()
+            project_choices = add_choices(QVBoxLayout(project_tab), snapshot['project_documents'], project=True)
+            quality_choices = add_choices(QVBoxLayout(quality_tab), quality_docs)
+            tabs.addTab(project_tab, 'Dossiers du projet')
+            tabs.addTab(quality_tab, 'Registre qualité')
+            dialog.form.addRow(tabs)
+        else:
+            quality_page = QWidget()
+            quality_layout = QVBoxLayout(quality_page)
+            quality_layout.setContentsMargins(0, 0, 0, 0)
+            quality_choices = add_choices(quality_layout, quality_docs)
+            dialog.form.addRow(quality_page)
+
         def save():
             try:
                 from quality_ui import checked_ids
-                self.api.request(f'/tasks/{self.tid}/quality-documents',dict(document_ids=checked_ids(choices),version=task['version']))
+                payload = dict(document_ids=checked_ids(quality_choices), version=task['version'])
+                if project_choices is not None:
+                    payload['project_document_ids'] = checked_ids(project_choices)
+                self.api.request(f'/tasks/{self.tid}/quality-documents', payload)
                 dialog.accept()
             except Error as error:dialog.report_error(error)
         dialog.save=save
@@ -624,12 +688,17 @@ class MainWindow(QMainWindow):
 
     def unlink_document(self):
         selected=self.selected_doc()
-        if not self.tid or not selected or selected[0]!='quality':return
-        if not self.confirm('Retirer le lien','Retirer ce document de cette tâche ? La fiche du registre et le fichier partagé sont conservés.'):return
+        if not self.tid or not selected or selected[0] not in ('quality','project') or not self.unlink_button.isEnabled():return
+        if not self.confirm('Retirer le lien','Retirer ce document de cette tâche ? Le fichier et sa fiche sont conservés.'):return
         # Utilise la version affichée : une modification concurrente exige une actualisation.
         task=next(t for t in self.detail['tasks'] if t['id']==self.tid)
-        ids=[d['id'] for d in self.detail.get('registry_documents',[]) if self.tid in d['task_ids'] and d['id']!=selected[1]]
-        self.api.request(f'/tasks/{self.tid}/quality-documents',dict(document_ids=ids,version=task['version']))
+        ids = [d['id'] for d in self.detail.get('registry_documents', [])
+               if self.tid in d['task_ids'] and selected != ('quality', d['id'])]
+        payload = dict(document_ids=ids, version=task['version'])
+        if selected[0] == 'project':
+            payload['project_document_ids'] = [d['id'] for d in self.detail['project_documents']
+                                               if self.tid in d['task_ids'] and d['id'] != selected[1]]
+        self.api.request(f'/tasks/{self.tid}/quality-documents', payload)
         self.open_process(self.pid)
 
     def open_document(self):
@@ -647,6 +716,15 @@ class MainWindow(QMainWindow):
             path=Path(shared_path(data['location']))
             if not path.is_file():
                 raise Error('Fichier introuvable ou inaccessible. Vérifiez les droits du partage ou corrigez « Emplacement GED / lien » dans le registre qualité.')
+        elif kind == 'project':
+            doc = next(d for d in self.detail['project_documents'] if d['id'] == did)
+            try:
+                path = project_document_path(self.detail['project_folder_root'], doc['relative_path'],
+                                             demo_folder=self.detail['project_demo_folder'])
+                if not path.is_file():
+                    raise Error(f'Le fichier du projet est introuvable ou inaccessible.\n{path}')
+            except RuntimeError as error:
+                raise Error('Le chemin du fichier du projet ne peut pas être ouvert.') from error
         else:
             # Lecture transitoire des anciennes copies, jusqu’au nettoyage administrateur.
             data=self.api.request(f'/documents/{did}');folder=Path(self.temp.name)/str(did);folder.mkdir(exist_ok=True)

@@ -3,7 +3,7 @@ chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 title Tech Process - Demo Pilotage des affaires
-echo TECH PROCESS - Demo Pilotage des affaires - base 0.2.88
+echo TECH PROCESS - Demo Pilotage des affaires - base 0.2.92
 echo Donnees fictives. Aucun mail envoye.
 echo.
 if exist ".venv\Scripts\python.exe" goto dependencies

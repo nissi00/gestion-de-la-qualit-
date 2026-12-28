@@ -9,7 +9,7 @@ from core import Error, number, stamp, text
 from folder_generator.core import validate_component
 from shared_files import EXTENSIONS, shared_folder
 
-FEATURES = ('project_financials', 'client_project_documents')
+FEATURES = ('project_financials', 'client_project_documents', 'project_document_task_links')
 
 
 def is_client_project(process):
@@ -27,6 +27,16 @@ def demo_project_path(base, value):
     except (OSError, RuntimeError):
         pass
     raise Error(f'Choisissez un dossier de démonstration dans : {base}')
+
+
+def project_document_path(root, relative='', *, demo_folder=''):
+    if not root:
+        raise Error('Le dossier racine du projet n’est pas renseigné.')
+    root = demo_project_path(demo_folder, root) if demo_folder else Path(root).resolve()
+    target = root.joinpath(*relative.split('/')).resolve()
+    if not target.is_relative_to(root):
+        raise Error('Le chemin sort du dossier racine du projet.')
+    return target
 
 
 class ProjectTools:
@@ -54,12 +64,58 @@ class ProjectTools:
                     original_name TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
                     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at TEXT NOT NULL,
                     UNIQUE(pid, relative_path), UNIQUE(pid, sha256));
+                CREATE TABLE IF NOT EXISTS project_document_task_links(
+                    tid INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    did INTEGER NOT NULL REFERENCES project_documents(id) ON DELETE CASCADE,
+                    PRIMARY KEY(tid, did));
+                CREATE INDEX IF NOT EXISTS project_document_task_links_did ON project_document_task_links(did);
             """)
 
     @staticmethod
     def _folder_root(c, pid):
         row = c.execute('SELECT root FROM project_folders WHERE pid=?', (pid,)).fetchone()
         return row['root'] if row else ''
+
+    def task_document_snapshot(self, c, process):
+        if not is_client_project(process):
+            return {}
+        pid = process['id']
+        documents = {}
+        for row in c.execute('''SELECT id,title,reference,revision,relative_path FROM project_documents
+                              WHERE pid=? ORDER BY title COLLATE NOCASE,id''', (pid,)):
+            documents[row['id']] = dict(row, task_ids=[])
+        for row in c.execute('''SELECT l.did,l.tid FROM project_document_task_links l
+                              JOIN project_documents d ON d.id=l.did WHERE d.pid=? ORDER BY l.tid''', (pid,)):
+            documents[row['did']]['task_ids'].append(row['tid'])
+        return {'project_documents': list(documents.values()), 'project_folder_root': self._folder_root(c, pid),
+                'project_demo_folder': str(self.demo_root) if self.demo else ''}
+
+    def replace_task_links(self, c, user, task, process, desired):
+        if not is_client_project(process):
+            raise Error('Les documents de projet peuvent être associés uniquement dans un projet client.', 403)
+        tid, pid = task['id'], task['pid']
+        allowed = {r[0] for r in c.execute('SELECT id FROM project_documents WHERE pid=?', (pid,))}
+        if not desired <= allowed:
+            raise Error('Un document sélectionné ne fait pas partie de ce projet.', 404)
+        existing = {r[0] for r in c.execute('SELECT did FROM project_document_task_links WHERE tid=?', (tid,))}
+        if desired == existing:
+            return
+        c.executemany('DELETE FROM project_document_task_links WHERE tid=? AND did=?',
+                      ((tid, did) for did in existing - desired))
+        c.executemany('INSERT INTO project_document_task_links(tid,did) VALUES(?,?)',
+                      ((tid, did) for did in desired - existing))
+        c.execute('UPDATE tasks SET version=version+1 WHERE id=?', (tid,))
+        self.store.audit(c, user['id'], pid, f'Liens aux documents du projet modifiés : tâche #{tid}')
+
+    @staticmethod
+    def available_task_documents(c, tid):
+        return c.execute('''SELECT COUNT(*) FROM project_document_task_links l
+                            JOIN project_documents d ON d.id=l.did
+                            JOIN tasks t ON t.id=l.tid AND t.pid=d.pid
+                            JOIN processes p ON p.id=d.pid
+                            JOIN project_folders f ON f.pid=d.pid
+                            WHERE l.tid=? AND p.kind='Projet' AND p.project_type='Client' AND length(f.root)>0''',
+                         (tid,)).fetchone()[0]
 
     def set_project_folder(self,token,pid,data):
         """Remember one shared root for the files generated for a project."""

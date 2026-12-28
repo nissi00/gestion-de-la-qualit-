@@ -302,17 +302,22 @@ class Store:
             for doc in registry_docs:
                 doc['task_ids']=self.quality._task_ids(c,doc['id'])
                 doc['workflow']=self.workflow.load(c,doc['id'])
+            project_documents = self.project_tools.task_document_snapshot(c, p)
+            project_link_counts = {}
+            for doc in project_documents.get('project_documents', []):
+                for tid in doc['task_ids']:
+                    project_link_counts[tid] = project_link_counts.get(tid, 0) + 1
             for task in tasks:
                 linked=[doc for doc in registry_docs if task['id'] in doc['task_ids']]
                 task['legacy_doc_count']=task['doc_count']
-                task['doc_count']+=len(linked)
+                task['doc_count']+=len(linked) + project_link_counts.get(task['id'], 0)
                 task['available_doc_count']=self._available_documents(c,task['id'])
             comments=[dict(r) for r in c.execute('''SELECT co.*,u.name AS author_name FROM comments co JOIN users u ON u.id=co.author
                     JOIN tasks t ON t.id=co.tid WHERE t.pid=?'''+task_filter+' ORDER BY co.id DESC',(pid,))]
             audit=[dict(r) for r in c.execute('''SELECT a.action,a.created,COALESCE(u.name,'Système') AS author FROM audit a LEFT JOIN users u ON u.id=a.uid
                     WHERE a.pid=? ORDER BY a.id DESC LIMIT 100''',(pid,))]
             baseline = c.execute('SELECT dates FROM planning_baselines WHERE pid=?', (pid,)).fetchone()
-            return dict(planning_baseline=json.loads(baseline['dates']) if baseline else {}, process=p,manager=bool(manager and not p['archived']),can_manage=bool(manager),can_write=self.can_write(c,u,p) and not p['archived'],members=members,tasks=tasks,documents=docs,registry_documents=registry_docs,comments=comments,audit=audit)
+            return dict(planning_baseline=json.loads(baseline['dates']) if baseline else {}, process=p,manager=bool(manager and not p['archived']),can_manage=bool(manager),can_write=self.can_write(c,u,p) and not p['archived'],members=members,tasks=tasks,documents=docs,registry_documents=registry_docs,comments=comments,audit=audit, **project_documents)
 
     def directory(self,token):
         with self.connect() as c:
@@ -768,7 +773,7 @@ class Store:
                 raise Error('Restaurez d’abord l’espace parent.',409)
             protected=t['version']!=1 or t['progress']!=0 or t['status']!='À faire'
             protected=protected or any(c.execute(f'SELECT 1 FROM {table} WHERE {column}=?',(tid,)).fetchone()
-                                      for table,column in [('documents','tid'),('quality_task_links','tid'),('comments','tid'),('tasks','predecessor')])
+                                      for table,column in [('documents','tid'),('quality_task_links','tid'),('project_document_task_links','tid'),('comments','tid'),('tasks','predecessor')])
             has_outbox=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_outbox'").fetchone()
             if has_outbox and c.execute('SELECT 1 FROM mail_outbox WHERE tid=? AND attempts>0',(tid,)).fetchone():
                 protected=True
@@ -790,7 +795,7 @@ class Store:
                 count+=1
             except Error:
                 pass
-        return count
+        return count + self.project_tools.available_task_documents(c, tid)
 
     def upload(self,token,tid,data):
         name=text(data,'name',180)

@@ -300,6 +300,10 @@ class QualityStore:
             # Valide la totalité avant toute écriture ; aucun lien entre espaces.
             for did in desired:
                 self._document(c, task['pid'], did)
+            if 'project_document_ids' in data:
+                process, _ = self.store.access(c, user, task['pid'])
+                self.store.project_tools.replace_task_links(
+                    c, user, task, process, self._ids(data['project_document_ids']))
             for did in desired ^ existing:
                 self.store.workflow.locked(c,did)
                 current = set(self._task_ids(c, did))
